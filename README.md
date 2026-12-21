@@ -9,7 +9,9 @@
 </p>
 
 > [!NOTE]
-> **rustdesk-ws** · [自建 WSS 中继部署指南](wss/README.md) · 包含配套的开源 hbbs 补丁、Caddy 配置和联调脚本。下方上游下载链接不包含本仓库的改动。
+> **rustdesk-ws** · [客户端下载与服务端下载](https://github.com/kagamir/rustdesk-ws/releases) · [WSS 部署指南](wss/README.md) · [项目发布流程](.github/workflows/release.yml)
+>
+> 开启 WebSocket 后，ID 服务器可直接填 `rd.example.com:8443`，省略端口默认使用 443。下方上游下载链接不包含本仓库的改动。
 
 > [!Caution]
 > **Misuse Disclaimer:** <br>
@@ -41,7 +43,7 @@ RustDesk welcomes contribution from everyone. See [CONTRIBUTING.md](docs/CONTRIB
 
 ## Dependencies
 
-Desktop versions use Flutter or Sciter (deprecated) for GUI. This tutorial is for Sciter only, since it is easier and more friendly to start. Check out our [CI](https://github.com/rustdesk/rustdesk/blob/master/.github/workflows/flutter-build.yml) for building the Flutter version.
+Desktop versions use Flutter or Sciter (deprecated) for GUI. This tutorial is for Sciter only, since it is easier and more friendly to start. Check out our [CI](.github/workflows/release.yml) for building the Flutter version.
 
 Please download Sciter dynamic library yourself.
 

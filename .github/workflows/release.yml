@@ -1,0 +1,346 @@
+name: rustdesk-ws release
+
+on:
+  push:
+    tags: ['**']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_INCREMENTAL: '0'
+  VCPKG_BINARY_SOURCES: clear
+  VCPKG_COMMIT: 9e593bb18ea69cc5095e012465dcd675a822ed0d
+
+jobs:
+  bridge:
+    name: Flutter bridge (${{ matrix.bridge }})
+    runs-on: ubuntu-22.04
+    strategy:
+      matrix:
+        include:
+          - {bridge: standard, flutter: '3.22.3'}
+          - {bridge: modern, flutter: '3.44.9'}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+          submodules: recursive
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y clang libclang-dev libgtk-3-dev llvm-dev nasm ninja-build
+      - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
+        with:
+          toolchain: '1.75'
+          components: rustfmt
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with:
+          channel: stable
+          flutter-version: ${{ matrix.flutter }}
+      - name: Generate the native bindings against the matching Dart lockfile
+        run: |
+          cargo install cargo-expand --version 1.0.95 --locked
+          cargo install flutter_rust_bridge_codegen --version 1.80.1 --features uuid --locked
+          if [[ '${{ matrix.bridge }}' == standard ]]; then
+            sed -i 's/extended_text: 14.0.0/extended_text: 13.0.0/' flutter/pubspec.yaml
+            git apply .github/patches/flutter_3.22_bridge_pubspec.lock.diff
+          else
+            bash .github/patches/apply_flutter_3.44_source_patches.sh
+          fi
+          (cd flutter && flutter pub get --enforce-lockfile)
+          flutter_rust_bridge_codegen --rust-input ./src/flutter_ffi.rs \
+            --dart-output ./flutter/lib/generated_bridge.dart \
+            --c-output ./flutter/macos/Runner/bridge_generated.h
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: bridge-${{ matrix.bridge }}
+          if-no-files-found: error
+          path: |
+            src/bridge_generated.rs
+            src/bridge_generated.io.rs
+            flutter/lib/generated_bridge.dart
+            flutter/lib/generated_bridge.freezed.dart
+            flutter/macos/Runner/bridge_generated.h
+
+  clients:
+    name: Client (${{ matrix.platform }})
+    needs: bridge
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {platform: windows-x64, runner: windows-2022, triplet: x64-windows-static, rust: '1.75', flutter: '3.24.5', bridge: standard}
+          - {platform: macos-arm64, runner: macos-26, triplet: arm64-osx, rust: '1.81', flutter: '3.44.9', bridge: modern}
+          - {platform: macos-x64, runner: macos-26-intel, triplet: x64-osx, rust: '1.81', flutter: '3.24.5', bridge: standard}
+          - {platform: linux-x64, runner: ubuntu-24.04, triplet: x64-linux, rust: '1.75', flutter: '3.24.5', bridge: standard}
+          - {platform: android-arm64, runner: ubuntu-24.04, triplet: arm64-android, rust: '1.75', flutter: '3.24.5', bridge: standard}
+    env:
+      PLATFORM: ${{ matrix.platform }}
+      TRIPLET: ${{ matrix.triplet }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+          submodules: recursive
+      - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
+        with:
+          toolchain: ${{ matrix.rust }}
+          components: rustfmt
+      - name: Make room for native dependencies and Gradle
+        if: runner.os == 'Linux'
+        uses: jlumbroso/free-disk-space@54081f138730dfa15788a46383842cd2f914a1be # v1.3.1
+        with:
+          tool-cache: false
+          android: false
+          dotnet: true
+          haskell: true
+          large-packages: false
+          docker-images: true
+          swap-storage: false
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake libclang-dev llvm-dev nasm ninja-build pkg-config \
+            libasound2-dev libayatana-appindicator3-dev libgtk-3-dev libgstreamer1.0-dev \
+            libgstreamer-plugins-base1.0-dev libpulse-dev libunwind-dev libva-dev libvdpau-dev \
+            libxcb-randr0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxdo-dev libxfixes-dev \
+            libpam0g-dev libxkbcommon-dev libssl-dev libdrm-dev libegl-dev libgles-dev meson
+          if [[ "$PLATFORM" == android-* ]]; then
+            sudo apt-get install -y gcc-multilib g++-multilib openjdk-17-jdk-headless
+            echo "JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64" >> "$GITHUB_ENV"
+            echo "/usr/lib/jvm/java-17-openjdk-amd64/bin" >> "$GITHUB_PATH"
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36'
+          fi
+      - name: Install macOS dependencies
+        if: runner.os == 'macOS'
+        run: |
+          brew install gnu-sed
+          echo "$(brew --prefix gnu-sed)/libexec/gnubin" >> "$GITHUB_PATH"
+          command -v pkg-config || brew install pkg-config
+          if [[ "$PLATFORM" == macos-x64 ]]; then
+            curl -fsSLO https://www.nasm.us/pub/nasm/releasebuilds/2.16.03/macosx/nasm-2.16.03-macosx.zip
+            echo '0d29bcd8a5fc617333f4549c7c1f93d1866a4a0915c40359e0a8585bb1a5aa75  nasm-2.16.03-macosx.zip' | shasum -a 256 -c -
+            unzip -q nasm-2.16.03-macosx.zip
+            echo "$PWD/nasm-2.16.03" >> "$GITHUB_PATH"
+          fi
+      - uses: KyleMayes/install-llvm-action@ebc0426251bc40c7cd31162802432c68818ab8f0 # v2
+        if: runner.os == 'Windows'
+        with:
+          version: '15.0.6'
+      - name: Install Flutter on Windows
+        if: runner.os == 'Windows'
+        uses: subosito/flutter-action@2783a3f08e1baf891508463f8c6653c258246225 # v2.12.0
+        with:
+          channel: stable
+          architecture: x64
+          flutter-version: ${{ matrix.flutter }}
+      - name: Install Flutter on Linux and macOS
+        if: runner.os != 'Windows'
+        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with:
+          channel: stable
+          flutter-version: ${{ matrix.flutter }}
+      - name: Install the pinned Windows engine
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          flutter precache --windows
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $sdk = Split-Path (Split-Path (Get-Command flutter).Source)
+          Invoke-WebRequest https://github.com/rustdesk/engine/releases/download/main/windows-x64-release.zip -OutFile engine.zip
+          if ((Get-FileHash engine.zip).Hash -ne 'ec8cabf36ee4ff24c8d98de25b00e70781eb03876265aee84d0fe554a110036e') { throw 'Incorrect engine SHA-256' }
+          Expand-Archive engine.zip engine
+          Copy-Item engine/* "$sdk/bin/cache/artifacts/engine/windows-x64-release/" -Recurse -Force
+      - name: Apply SDK compatibility patches
+        run: |
+          sdk=$(dirname "$(dirname "$(command -v flutter)")")
+          if [[ "$PLATFORM" == macos-arm64 ]]; then
+            flutter config --no-enable-swift-package-manager
+            bash .github/patches/apply_flutter_3.44_source_patches.sh
+          else
+            git -C "$sdk" apply "$PWD/.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff"
+          fi
+          if [[ "$PLATFORM" == macos-* ]]; then
+            sed -i 's/_setFramesEnabledState(false);/\/\/_setFramesEnabledState(false);/g' \
+              "$sdk/packages/flutter/lib/src/scheduler/binding.dart"
+          fi
+          cd flutter
+          flutter pub get --enforce-lockfile
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: bridge-${{ matrix.bridge }}
+      - uses: nttld/setup-ndk@ed92fe6cadad69be94a966a7ee3271275e62f779 # v1
+        if: matrix.platform == 'android-arm64'
+        id: ndk
+        with:
+          ndk-version: r28c
+          add-to-path: true
+      - uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2 # v11
+        with:
+          vcpkgDirectory: ${{ runner.os == 'Windows' && 'C:\vcpkg' || format('{0}/vcpkg', runner.temp) }}
+          vcpkgGitCommitId: ${{ env.VCPKG_COMMIT }}
+          doNotCache: true
+      - name: Build native dependencies
+        run: |
+          if [[ "$PLATFORM" == android-* ]]; then
+            export ANDROID_NDK_HOME='${{ steps.ndk.outputs.ndk-path }}'
+            echo "ANDROID_NDK_HOME=$ANDROID_NDK_HOME" >> "$GITHUB_ENV"
+            echo "ANDROID_NDK_ROOT=$ANDROID_NDK_HOME" >> "$GITHUB_ENV"
+            ./flutter/build_android_deps.sh arm64-v8a
+            rustup target add aarch64-linux-android
+            cargo install cargo-ndk --version 3.1.2 --locked
+          else
+            if [[ "$PLATFORM" == windows-* ]]; then export VCPKG_DEFAULT_HOST_TRIPLET="$TRIPLET"; fi
+            "$VCPKG_ROOT/vcpkg" install --triplet "$TRIPLET" --x-install-root="$VCPKG_ROOT/installed"
+          fi
+      - name: Configure APK signing
+        if: matrix.platform == 'android-arm64'
+        env:
+          ANDROID_SIGNING_KEY: ${{ secrets.ANDROID_SIGNING_KEY }}
+          ANDROID_ALIAS: ${{ secrets.ANDROID_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_KEY_STORE_PASSWORD: ${{ secrets.ANDROID_KEY_STORE_PASSWORD }}
+        run: bash .github/scripts/android-signing.sh
+      - name: Build and package the client
+        run: bash .github/scripts/build-client.sh
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: release-${{ matrix.platform }}
+          path: dist/*
+          if-no-files-found: error
+
+  server:
+    name: Server (linux-${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {arch: amd64, runner: ubuntu-24.04}
+          - {arch: arm64, runner: ubuntu-24.04-arm}
+    env:
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+          submodules: recursive
+      - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
+        with:
+          toolchain: stable
+      - name: Build patched hbbs and hbbr
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config libssl-dev libsqlite3-dev
+          ./wss/prepare-server.sh
+          cd target/wss-server
+          cargo build --locked --release --bin hbbs --bin hbbr
+      - name: Verify registration and relay through Caddy
+        if: matrix.arch == 'amd64'
+        run: |
+          (cd target/wss-server && cargo test --locked -p hbbs)
+          cargo test --locked -p base --lib
+          curl -fsSL --retry 3 https://github.com/caddyserver/caddy/releases/download/v2.11.9/caddy_2.11.9_linux_amd64.tar.gz -o caddy.tar.gz
+          echo '5b8cb7faf8726a2028ad96a66e54e6e81e8f361bc6175e5d22bbd997cc5177fb  caddy.tar.gz' | sha256sum -c -
+          tar -xzf caddy.tar.gz -C "$RUNNER_TEMP" caddy
+          PATH="$RUNNER_TEMP:$PATH" ./wss/smoke.sh
+      - name: Package the server pair
+        run: |
+          mkdir dist
+          tar -czf dist/rustdesk-ws-server-linux-${{ matrix.arch }}.tar.gz \
+            -C target/wss-server LICENSE -C target/release hbbs hbbr \
+            -C "$PWD/wss" Caddyfile README.md
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: release-server-${{ matrix.arch }}
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  image:
+    name: Publish the Linux server image
+    needs: [clients, server]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      version: ${{ steps.image.outputs.version }}
+      reference: ${{ steps.image.outputs.reference }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          pattern: release-server-*
+          merge-multiple: true
+          path: dist
+      - name: Reuse both server archives and push a single multi-platform image
+        id: image
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for arch in amd64 arm64; do
+            mkdir -p "image/$arch"
+            tar -xzf "dist/rustdesk-ws-server-linux-$arch.tar.gz" -C "image/$arch" hbbs hbbr
+          done
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          version="$GITHUB_REF_NAME"
+          if [[ ! "$version" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}$ ]]; then
+            version="tag-$(printf '%s' "$version" | sha256sum | cut -c1-16)"
+          fi
+          tags=(-t "$image:$version")
+          if [[ "$version" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            tags+=(-t "$image:latest")
+          fi
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker buildx create --driver docker-container --use
+          docker buildx build --platform linux/amd64,linux/arm64 --push \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --label "org.opencontainers.image.version=$version" \
+            "${tags[@]}" -f wss/Dockerfile image
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "reference=$image:$version" >> "$GITHUB_OUTPUT"
+
+  release:
+    name: Publish GitHub Release
+    needs: image
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: dist
+      - name: Upload packages and checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.image.outputs.version }}
+          IMAGE: ${{ needs.image.outputs.reference }}
+        run: |
+          cd dist
+          for asset in windows-x64.exe macos-{arm64,x64}.dmg linux-x64.deb android-arm64.apk server-linux-{amd64,arm64}.tar.gz; do
+            test -s "rustdesk-ws-$asset"
+            mv "rustdesk-ws-$asset" "rustdesk-ws-$VERSION-$asset"
+          done
+          sha256sum rustdesk-ws-* > SHA256SUMS
+          if gh release view -- "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload --clobber -- "$GITHUB_REF_NAME" rustdesk-ws-* SHA256SUMS
+          else
+            gh release create --verify-tag --generate-notes --title "rustdesk-ws $GITHUB_REF_NAME" \
+              --notes "Linux server (amd64/arm64): $IMAGE" -- "$GITHUB_REF_NAME" rustdesk-ws-* SHA256SUMS
+          fi

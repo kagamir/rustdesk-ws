@@ -7,6 +7,42 @@
 | `wss://rd.example.com/ws/id` | `127.0.0.1:21118` | 设备注册、心跳、在线查询、连接协商 |
 | `wss://rd.example.com/ws/relay` | `127.0.0.1:21119` | 双向中继 |
 
+## 下载与自动发布
+
+推送 Git 标签会运行[本项目的发布工作流](../.github/workflows/release.yml)。普通分支提交、PR 和定时任务不会发布。所有客户端和服务端构建成功、WSS 联调通过后，工作流先向 GHCR 推送多架构镜像，再将下列文件和 `SHA256SUMS` 上传到 [GitHub Releases](https://github.com/kagamir/rustdesk-ws/releases)。重新运行同一标签会更新同名附件。
+
+| 平台 | 产物 |
+| --- | --- |
+| Windows x64 | 便携 EXE，未做 Authenticode 签名 |
+| macOS Apple Silicon、Intel | 各一份 DMG，使用本地签名，未经 Apple 公证 |
+| Linux x64 | DEB 客户端 |
+| Android ARM64 | APK 客户端 |
+| Linux amd64、arm64 | 各一份服务端 tar.gz，含 hbbs、hbbr、Caddyfile、说明和许可证 |
+
+Android 默认使用本次构建的临时调试签名，后续构建无法直接覆盖安装。若需固定签名，请在首次正式打标签前设置四个 GitHub Actions Secrets，分别为 `ANDROID_SIGNING_KEY`（Base64 格式的密钥库）、`ANDROID_ALIAS`、`ANDROID_KEY_STORE_PASSWORD` 和 `ANDROID_KEY_PASSWORD`。只设置其中一部分会导致构建失败。
+
+## Docker 部署
+
+GHCR 镜像 `ghcr.io/kagamir/rustdesk-ws` 直接使用两份服务端压缩包里的程序。镜像标签与 Git 标签相同，形如 `v1.2.3` 或 `1.2.3` 的稳定版本还会更新 `latest`。不符合 Docker 格式的 Git 标签会转换为 `tag-` 加标签名 SHA-256 的前 16 位，实际镜像地址写入 Release 说明。
+
+把下面的 `v1.2.3` 换成已发布的标签。在 Caddy 所在的 Linux 主机运行。两个容器共用数据目录，只把 WebSocket 后端映射到宿主机回环地址。
+
+```sh
+image=ghcr.io/kagamir/rustdesk-ws:v1.2.3
+mkdir -p "$HOME/rustdesk-wss-data"
+data="$HOME/rustdesk-wss-data"
+docker run -d --name hbbs --restart unless-stopped \
+  -v "$data:/data" -p 127.0.0.1:21118:21118 "$image" hbbs -k _
+```
+
+等 hbbs 生成密钥后，在同一终端执行。随后配置 [Caddy](#caddy)，客户端只使用输出的公钥。
+
+```sh
+docker exec hbbs cat /data/id_ed25519.pub
+docker run -d --name hbbr --restart unless-stopped \
+  -v "$data:/data" -p 127.0.0.1:21119:21119 "$image" hbbr -k _
+```
+
 ## 构建服务端
 
 从本仓库根目录运行。Linux 需安装 Git、稳定版 Rust、C/C++ 工具链、make、pkg-config 和 OpenSSL 开发包。
