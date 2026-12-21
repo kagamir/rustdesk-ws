@@ -29,10 +29,7 @@ case "$PLATFORM" in
         python3 build.py "${args[@]}"
         app=flutter/build/macos/Build/Products/Release/RustDesk.app
         bash .github/scripts/sign-macos-app.sh "$app" - flutter/macos/Runner/Release.entitlements
-        mkdir -p "$RUNNER_TEMP/dmg"
-        ditto "$app" "$RUNNER_TEMP/dmg/RustDesk.app"
-        ln -s /Applications "$RUNNER_TEMP/dmg/Applications"
-        hdiutil create -volname RustDesk -srcfolder "$RUNNER_TEMP/dmg" -format UDZO "$out.dmg"
+        bash .github/scripts/package-macos.sh "$app" "$out.dmg"
         ;;
     linux-x64)
         python3 build.py --flutter --hwcodec --unix-file-copy-paste
