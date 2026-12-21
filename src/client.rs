@@ -55,7 +55,7 @@ use hbb_common::{
     rand,
     rendezvous_proto::*,
     sha2::{Digest, Sha256},
-    socket_client::{connect_tcp, connect_tcp_local, ipv4_to_ipv6, new_direct_udp_for_unverified},
+    socket_client::{connect_tcp_local, ipv4_to_ipv6, new_direct_udp_for_unverified},
     sodiumoxide::{base64, crypto::sign},
     timeout,
     tokio::{
@@ -75,6 +75,7 @@ use base::{
     config::keys,
     fs::JobType,
     message_proto::{option_message::BoolOption, *},
+    wss::connect_tcp,
 };
 pub use helper::*;
 use scrap::{
@@ -607,10 +608,9 @@ impl Client {
     ///
     /// A SOCKS proxy rules it out: ICE binds its own UDP sockets and speaks STUN directly, past
     /// the proxy and with the real IP. Relay-by-policy without TURN rules it out too, since
-    /// Relay-only ICE can then gather nothing. WebSocket does not: it tunnels only the signaling
-    /// and relay legs, so the offer keeps full ICE and direct is exactly what it is there for.
+    /// Relay-only ICE can then gather nothing. Private WSS carries the whole session via hbbr.
     fn should_create_webrtc_offerer(interface: &impl Interface) -> bool {
-        if !crate::get_webrtc_enabled() {
+        if base::wss::enabled() || !crate::get_webrtc_enabled() {
             return false;
         }
         if Config::is_proxy() {
@@ -1863,7 +1863,8 @@ impl Client {
         crate::common::check_relay_uuid(&uuid)?;
         // The proxy's address family does not constrain the relay target.
         let relay_server = check_port(relay_server, RELAY_PORT);
-        let use_ws_proxy = Config::is_proxy() && is_ws_endpoint(&check_ws(&relay_server));
+        let use_ws_proxy = base::wss::enabled()
+            || (Config::is_proxy() && is_ws_endpoint(&check_ws(&relay_server)));
         let mut conn = connect_tcp(
             ipv4_to_ipv6(relay_server, ipv4 || use_ws_proxy),
             CONNECT_TIMEOUT,
@@ -5373,13 +5374,13 @@ async fn hc_connection_(
 }
 
 pub mod peer_online {
+    use base::wss::connect_tcp;
     use hbb_common::{
         anyhow::bail,
         config::{Config, CONNECT_TIMEOUT, READ_TIMEOUT},
         log,
         rendezvous_proto::*,
         sleep,
-        socket_client::connect_tcp,
         ResultType, Stream,
     };
 

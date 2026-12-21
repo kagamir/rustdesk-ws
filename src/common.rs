@@ -860,7 +860,7 @@ async fn test_rendezvous_server_() {
     for host in servers {
         futs.push(tokio::spawn(async move {
             let tm = std::time::Instant::now();
-            if socket_client::connect_tcp(
+            if base::wss::connect_tcp(
                 crate::check_port(&host, RENDEZVOUS_PORT),
                 CONNECT_TIMEOUT,
             )
@@ -1305,6 +1305,10 @@ fn get_api_server_(api: String, custom: String) -> String {
     }
     let s0 = get_custom_rendezvous_server(custom);
     if !s0.is_empty() {
+        if use_ws() {
+            // A self-hosted WSS server need not expose an HTTP API on 21114.
+            return String::new();
+        }
         let s = crate::increase_port(&s0, -2);
         if s == s0 {
             let s = if hbb_common::is_ipv6_str(&s) && !s.starts_with('[') {

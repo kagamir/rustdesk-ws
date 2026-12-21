@@ -1951,7 +1951,7 @@ class _NetworkState extends State<_Network> with AutomaticKeepAliveClientMixin {
                 switchWidget(
                     Icons.web_asset_outlined,
                     'Use WebSocket',
-                    '${translate('websocket_tip')}\n\n${translate('server-oss-not-support-tip')}',
+                    'websocket_tip',
                     kOptionAllowWebSocket),
               if (!isWeb)
                 futureBuilder(

@@ -793,6 +793,7 @@ class _SettingsState extends State<SettingsPage> with WidgetsBindingObserver {
           if (!disabledSettings && !_hideNetwork && !_hideWebSocket)
             SettingsTile.switchTile(
               title: Text(translate('Use WebSocket')),
+              description: Text(translate('websocket_tip')),
               initialValue: _allowWebSocket,
               onToggle: isOptionFixed(kOptionAllowWebSocket)
                   ? null

@@ -1,0 +1,13 @@
+https://{$RUSTDESK_DOMAIN} {
+	handle /ws/id {
+		reverse_proxy {$HBBS_WS:127.0.0.1:21118} {
+			header_up X-Real-IP {remote_host}
+		}
+	}
+	handle /ws/relay {
+		reverse_proxy {$HBBR_WS:127.0.0.1:21119} {
+			header_up X-Real-IP {remote_host}
+		}
+	}
+	respond 404
+}
