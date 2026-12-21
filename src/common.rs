@@ -680,6 +680,10 @@ audio_rechannel!(audio_rechannel_8_5, 8, 5);
 audio_rechannel!(audio_rechannel_8_6, 8, 6);
 audio_rechannel!(audio_rechannel_8_7, 8, 7);
 
+fn can_probe_nat() -> bool {
+    !config::use_ws() && !base::wss::force_relay() && Config::get_socks().is_none()
+}
+
 pub struct CheckTestNatType {
     is_direct: bool,
 }
@@ -687,14 +691,14 @@ pub struct CheckTestNatType {
 impl CheckTestNatType {
     pub fn new() -> Self {
         Self {
-            is_direct: Config::get_socks().is_none() && !config::use_ws(),
+            is_direct: can_probe_nat(),
         }
     }
 }
 
 impl Drop for CheckTestNatType {
     fn drop(&mut self) {
-        let is_direct = Config::get_socks().is_none() && !config::use_ws();
+        let is_direct = can_probe_nat();
         if self.is_direct != is_direct {
             test_nat_type();
         }
@@ -702,7 +706,6 @@ impl Drop for CheckTestNatType {
 }
 
 pub fn test_nat_type() {
-    test_ipv6_sync();
     use std::sync::atomic::{AtomicBool, Ordering};
     std::thread::spawn(move || {
         static IS_RUNNING: AtomicBool = AtomicBool::new(false);
@@ -713,15 +716,16 @@ pub fn test_nat_type() {
 
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         crate::ipc::get_socks_ws();
-        let is_direct = Config::get_socks().is_none() && !config::use_ws();
+        let is_direct = can_probe_nat();
         if !is_direct {
             Config::set_nat_type(NatType::SYMMETRIC as _);
             IS_RUNNING.store(false, Ordering::SeqCst);
             return;
         }
 
+        test_ipv6_sync();
         let mut i = 0;
-        loop {
+        while can_probe_nat() {
             match test_nat_type_() {
                 Ok(true) => break,
                 Err(err) => {
@@ -1067,7 +1071,7 @@ pub fn is_modifier(evt: &KeyEvent) -> bool {
 }
 
 pub fn check_software_update() {
-    if is_custom_client() {
+    if base::wss::enabled() || is_custom_client() {
         return;
     }
     let opt = LocalConfig::get_option(keys::OPTION_ENABLE_CHECK_UPDATE);
@@ -1186,6 +1190,11 @@ fn process_software_update_check_response(bytes: Bytes) -> ResultType<()> {
 // Because the url is always `https://api.rustdesk.com/version/latest`.
 #[tokio::main(flavor = "current_thread")]
 pub async fn do_check_software_update() -> hbb_common::ResultType<()> {
+    // The service updater and manual checks also enter here independently of the UI.
+    if base::wss::enabled() {
+        clear_software_update_url();
+        return Ok(());
+    }
     let (request, url) =
         hbb_common::version_check_request(hbb_common::VER_TYPE_RUSTDESK_CLIENT.to_string());
     let proxy_conf = Config::get_socks();
@@ -1281,6 +1290,9 @@ pub fn get_api_server(api: String, custom: String) -> String {
         return "".to_owned();
     }
     let mut res = get_api_server_(api, custom);
+    if base::wss::enabled() && is_public(&res) {
+        return String::new();
+    }
     if res.ends_with('/') {
         res.pop();
     }
@@ -1333,8 +1345,7 @@ pub fn is_public(url: &str) -> bool {
     let Some(host) = parsed.as_ref().and_then(url::Url::host_str) else {
         return false;
     };
-    let host = host.strip_suffix('.').unwrap_or(host);
-    host == "rustdesk.com" || host.ends_with(".rustdesk.com")
+    base::wss::official_host(host)
 }
 
 pub fn get_tcp_punch_enabled() -> bool {
@@ -1658,6 +1669,9 @@ where
     HttpFut: Future<Output = ResultType<(u16, String)>>,
     TcpFut: Future<Output = ResultType<String>>,
 {
+    if base::wss::enabled() && is_public(url) {
+        bail!("Public RustDesk API disabled for private WSS");
+    }
     if should_use_raw_tcp_for_api(url) {
         return tcp_fn.await;
     }
@@ -1739,6 +1753,9 @@ pub async fn post_request_with_status(
     body: String,
     header: &str,
 ) -> ResultType<(u16, String)> {
+    if base::wss::enabled() && is_public(&url) {
+        bail!("Public RustDesk API disabled for private WSS");
+    }
     if should_use_raw_tcp_for_api(&url) {
         return post_request_via_tcp_proxy_status(&url, &body, header).await;
     }
@@ -2831,6 +2848,9 @@ async fn test_bind_ipv6() -> ResultType<SocketAddr> {
 }
 
 pub async fn test_ipv6() -> Option<tokio::task::JoinHandle<()>> {
+    if base::wss::force_relay() || base::wss::enabled() {
+        return None;
+    }
     {
         // One look and one claim of the minute, under one lock: two connections arriving
         // together would otherwise both find it over and both probe.
@@ -3293,6 +3313,33 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    #[ignore = "requires isolated RustDesk settings"]
+    fn private_wss_never_dials_the_public_api_or_updater() {
+        use hbb_common::config::OVERWRITE_SETTINGS;
+        let proxy = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        proxy.set_nonblocking(true).unwrap();
+        let id = "rd.example:8443";
+        let public = "https://admin.rustdesk.com";
+        let private = "https://api.example";
+        {
+            let mut settings = OVERWRITE_SETTINGS.write().unwrap();
+            settings.insert(keys::OPTION_CUSTOM_RENDEZVOUS_SERVER.into(), id.into());
+            settings.insert(keys::OPTION_ALLOW_WEBSOCKET.into(), "Y".into());
+            settings.insert(
+                keys::OPTION_PROXY_URL.into(),
+                format!("http://{}", proxy.local_addr().unwrap()),
+            );
+        }
+        assert!(base::wss::enabled());
+        assert!(get_api_server(String::new(), id.into()).is_empty());
+        assert!(get_api_server(public.into(), id.into()).is_empty());
+        assert_eq!(get_api_server(private.into(), id.into()), private);
+        assert!(post_request_sync(public.into(), String::new(), "").is_err());
+        do_check_software_update().unwrap();
+        assert_eq!(proxy.accept().unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
     }
 
     #[test]

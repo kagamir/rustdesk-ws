@@ -362,10 +362,51 @@ fn request_allows_tcp_punch(webrtc_sdp_offer: &str) -> bool {
 /// materialize (no public v6 address, offerer setup error) leaves this alone, because the
 /// relay fallback already covers a round that ends up with no usable direct transport.
 fn tcp_punch_allowed() -> bool {
+    if base::wss::force_relay() || base::wss::enabled() {
+        return false;
+    }
     crate::get_tcp_punch_enabled()
         || !(crate::get_udp_punch_enabled()
             || crate::get_ipv6_punch_enabled()
             || crate::get_webrtc_enabled())
+}
+
+fn direct_target(peer: &str, relay_only: bool, private_wss: bool) -> ResultType<Option<String>> {
+    // Reject even compressed IPv6 literals the legacy direct-IP parser misses.
+    if relay_only
+        && (crate::common::is_direct_ip_access(peer)
+            || peer.parse::<SocketAddr>().is_ok()
+            || peer.parse::<std::net::IpAddr>().is_ok())
+    {
+        bail!("Direct connections are disabled by relay policy");
+    }
+    let target = if hbb_common::is_ip_str(peer) {
+        check_port(peer, RELAY_PORT + 1)
+    } else if hbb_common::is_domain_port_str(peer) {
+        peer.to_owned()
+    } else {
+        return Ok(None);
+    };
+    if private_wss && crate::is_public(&target) {
+        bail!("Public RustDesk servers are disabled for private WSS");
+    }
+    Ok(Some(target))
+}
+
+#[cfg(test)]
+#[test]
+fn relay_policy_refuses_manual_connections_but_accepts_device_ids() {
+    for peer in ["127.0.0.1", "[::1]:21118", "pc.example.com:8443"] {
+        assert!(direct_target(peer, true, false).is_err());
+    }
+    assert_eq!(
+        direct_target("127.0.0.1:9000", false, false)
+            .unwrap()
+            .as_deref(),
+        Some("127.0.0.1:9000")
+    );
+    assert!(direct_target("123456789", true, true).unwrap().is_none());
+    assert!(direct_target("api.rustdesk.com:443", false, true).is_err());
 }
 
 impl Client {
@@ -401,6 +442,9 @@ impl Client {
                 }
             }
             Ok(x) => {
+                if (x.0 .1 || matches!(x.0 .0, Stream::WebRTC(_))) && base::wss::force_relay() {
+                    bail!("Direct connection disallowed by relay policy");
+                }
                 // Set x.2 to true only in the connect() function to indicate that direct_failures needs to be updated; everywhere else it should be set to false.
                 if x.2 {
                     let direct_failures = interface.get_lch().read().unwrap().direct_failures;
@@ -437,26 +481,10 @@ impl Client {
         if config::is_incoming_only() && !is_switch_sides_back(conn_type, &interface).await {
             bail!("Incoming only mode");
         }
-        // to-do: remember the port for each peer, so that we can retry easier
-        if hbb_common::is_ip_str(peer) {
+        if let Some(target) = direct_target(peer, base::wss::force_relay(), base::wss::enabled())? {
             return Ok((
                 (
-                    connect_tcp_local(check_port(peer, RELAY_PORT + 1), None, CONNECT_TIMEOUT)
-                        .await?,
-                    true,
-                    None,
-                    None,
-                    "TCP",
-                ),
-                (0, "".to_owned()),
-                false,
-            ));
-        }
-        // Allow connect to {domain}:{port}
-        if hbb_common::is_domain_port_str(peer) {
-            return Ok((
-                (
-                    connect_tcp_local(peer, None, CONNECT_TIMEOUT).await?,
+                    connect_tcp_local(target, None, CONNECT_TIMEOUT).await?,
                     true,
                     None,
                     None,
@@ -476,6 +504,11 @@ impl Client {
         let (rendezvous_server, servers, contained) = if other_server.is_empty() {
             crate::get_rendezvous_server(1_000).await
         } else {
+            if base::wss::enabled()
+                && (other_server == PUBLIC_SERVER || crate::is_public(other_server))
+            {
+                bail!("Public RustDesk servers are disabled for private WSS");
+            }
             if other_server == PUBLIC_SERVER {
                 (
                     check_port(RENDEZVOUS_SERVERS[0], RENDEZVOUS_PORT),
@@ -610,7 +643,7 @@ impl Client {
     /// the proxy and with the real IP. Relay-by-policy without TURN rules it out too, since
     /// Relay-only ICE can then gather nothing. Private WSS carries the whole session via hbbr.
     fn should_create_webrtc_offerer(interface: &impl Interface) -> bool {
-        if base::wss::enabled() || !crate::get_webrtc_enabled() {
+        if base::wss::enabled() || base::wss::force_relay() || !crate::get_webrtc_enabled() {
             return false;
         }
         if Config::is_proxy() {
@@ -929,7 +962,9 @@ impl Client {
             .and_then(|g| g.stream())
             .map(|stream| stream.local_endpoint().to_owned())
             .unwrap_or_default();
-        let allow_tcp_punch = tcp_punch_allowed() && request_allows_tcp_punch(&webrtc_sdp_offer);
+        let allow_tcp_punch = !interface.is_force_relay()
+            && tcp_punch_allowed()
+            && request_allows_tcp_punch(&webrtc_sdp_offer);
         // Every direct transport this round carries, not one of them: a round can carry several
         // at once (a NAT port and an offer and a v6 address), and since the TCP punch became a
         // switch it can carry none — a single name had to misreport both. `relay` is not a punch,
@@ -5000,11 +5035,11 @@ pub trait Interface: Send + Clone + 'static + Sized {
     }
 
     fn is_force_relay(&self) -> bool {
-        self.get_lch().read().unwrap().force_relay
+        base::wss::force_relay() || self.get_lch().read().unwrap().force_relay
     }
 
     fn is_policy_relay(&self) -> bool {
-        self.get_lch().read().unwrap().policy_relay
+        base::wss::force_relay() || self.get_lch().read().unwrap().policy_relay
     }
 
     fn get_switch_code(&self) -> String {

@@ -834,5 +834,10 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Enable Unicode input", "Luba Unicode'i sisestus"),
         ("unicode-input-tip", "Püüa kinni selliste tööriistade nagu KeePassXC Auto-Type saadetud Unicode'i tekst. Nõuab sisendallikat 1."),
         ("Remote terminal access requires an active desktop session", "Kaugjuurdepääs terminalile nõuab aktiivset töölauaseanssi"),
+        ("Force traffic through relay", ""),
+        ("force-relay-only-tip", ""),
+        ("TLS certificate fingerprint", ""),
+        ("wss-fingerprint-tip", ""),
+        ("invalid-wss-fingerprint", ""),
     ].iter().cloned().collect();
 }

@@ -321,6 +321,8 @@ const BLOCKED_CONFIG_OPTIONS: &[&str] = &[
     keys::OPTION_ALLOW_INSECURE_TLS_FALLBACK,
     keys::OPTION_ALLOW_WEBSOCKET,
     keys::OPTION_WEBSOCKET_PORT,
+    keys::OPTION_WSS_CERT_FINGERPRINT,
+    keys::OPTION_FORCE_RELAY_ONLY,
     // Authentication and credentials.
     "2fa",
     "bot",
@@ -592,6 +594,8 @@ mod strategy_tests {
                 "allow-insecure-tls-fallback",
                 "allow-websocket",
                 "websocket-port",
+                "wss-cert-fingerprint",
+                "force-relay-only",
                 "2fa",
                 "bot",
                 "preset-address-book-password",

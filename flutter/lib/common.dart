@@ -1615,6 +1615,9 @@ String translate(String name) {
 // rust: libs/hbb_common/src/config.rs -> option2bool()
 // sciter: Does not have the function, but it should be kept the same.
 bool option2bool(String option, String value) {
+  if (option == kOptionEnableLanDiscovery || option == kOptionForceRelayOnly) {
+    return value == 'Y';
+  }
   bool res;
   if (option.startsWith("enable-")) {
     res = value != "N";
@@ -1631,6 +1634,9 @@ bool option2bool(String option, String value) {
 }
 
 String bool2option(String option, bool b) {
+  if (option == kOptionEnableLanDiscovery || option == kOptionForceRelayOnly) {
+    return b ? 'Y' : 'N';
+  }
   String res;
   if (option.startsWith('enable-') &&
       option != kOptionEnableUdpPunch &&
@@ -4146,23 +4152,6 @@ List<SubWindowResizeEdge>? get subWindowManagerEnableResizeEdges => isWindows
 
 void earlyAssert() {
   assert('\1' == '1');
-}
-
-void checkUpdate() {
-  if (!isWeb) {
-    if (!bind.isCustomClient()) {
-      platformFFI.registerEventHandler(
-          kCheckSoftwareUpdateFinish, kCheckSoftwareUpdateFinish,
-          (Map<String, dynamic> evt) async {
-        if (evt['url'] is String) {
-          stateGlobal.updateUrl.value = evt['url'];
-        }
-      });
-      Timer(const Duration(seconds: 1), () async {
-        bind.mainGetSoftwareUpdateUrl();
-      });
-    }
-  }
 }
 
 // https://github.com/flutter/flutter/issues/153560#issuecomment-2497160535

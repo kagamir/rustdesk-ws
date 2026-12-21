@@ -24,26 +24,36 @@ use std::{
 
 mod discovery;
 
+fn discovery_enabled() -> bool {
+    !base::wss::force_relay()
+        && Config::get_bool_option(base::config::keys::OPTION_ENABLE_LAN_DISCOVERY)
+}
+
 type Message = RendezvousMessage;
 
 #[cfg(not(target_os = "ios"))]
 pub(super) fn start_listening() -> ResultType<()> {
+    loop {
+        if discovery_enabled() {
+            listen_until_disabled()?;
+        }
+        std::thread::sleep(std::time::Duration::from_secs(1));
+    }
+}
+
+#[cfg(not(target_os = "ios"))]
+fn listen_until_disabled() -> ResultType<()> {
     let addr = SocketAddr::from(([0, 0, 0, 0], get_broadcast_port()));
     let socket = std::net::UdpSocket::bind(addr)?;
     socket.set_read_timeout(Some(std::time::Duration::from_millis(1000)))?;
     log::info!("lan discovery listener started");
-    loop {
+    while discovery_enabled() {
         let mut buf = [0; 2048];
         if let Ok((len, addr)) = socket.recv_from(&mut buf) {
             if let Ok(msg_in) = Message::parse_from_bytes(&buf[0..len]) {
                 match msg_in.union {
                     Some(rendezvous_message::Union::PeerDiscovery(p)) => {
-                        if p.cmd == "ping"
-                            && config::option2bool(
-                                "enable-lan-discovery",
-                                &Config::get_option("enable-lan-discovery"),
-                            )
-                        {
+                        if p.cmd == "ping" && discovery_enabled() {
                             let id = Config::get_id();
                             if p.id == id {
                                 continue;
@@ -74,10 +84,14 @@ pub(super) fn start_listening() -> ResultType<()> {
             }
         }
     }
+    Ok(())
 }
 
 #[tokio::main(flavor = "current_thread")]
 pub async fn discover() -> ResultType<()> {
+    if !discovery_enabled() {
+        return Ok(());
+    }
     let sockets = create_broadcast_sockets();
     let peers = config::LanPeers::load().peers;
     send_query(&sockets)?;
@@ -90,6 +104,9 @@ pub async fn discover() -> ResultType<()> {
 }
 
 pub fn send_wol(id: String) {
+    if base::wss::force_relay() {
+        return;
+    }
     let interfaces = default_net::get_interfaces();
     for peer in &config::LanPeers::load().peers {
         if peer.id == id {

@@ -1,6 +1,9 @@
 //! Native self-hosted ID, presence and relay connections.
+mod pin;
+
 use crate::config::keys::{
-    OPTION_CUSTOM_RENDEZVOUS_SERVER, OPTION_RELAY_SERVER, OPTION_WEBSOCKET_PORT,
+    OPTION_CUSTOM_RENDEZVOUS_SERVER, OPTION_FORCE_RELAY_ONLY, OPTION_RELAY_SERVER,
+    OPTION_WEBSOCKET_PORT, OPTION_WSS_CERT_FINGERPRINT,
 };
 use hbb_common::{
     bail,
@@ -15,6 +18,24 @@ pub fn enabled() -> bool {
         && (!Config::get_option(OPTION_CUSTOM_RENDEZVOUS_SERVER).is_empty()
             || !config::EXE_RENDEZVOUS_SERVER.read().unwrap().is_empty()
             || !config::PROD_RENDEZVOUS_SERVER.read().unwrap().is_empty())
+}
+
+/// Device-wide policy, independent of per-peer preferences and WebSocket mode.
+pub fn force_relay() -> bool {
+    Config::get_bool_option(OPTION_FORCE_RELAY_ONLY)
+}
+
+/// For raw forwarders without a periodic status tick. Keep this future pinned
+/// across reads and writes so continuous traffic cannot postpone the check.
+pub async fn wait_for_relay_only() {
+    while !force_relay() {
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    }
+}
+
+pub fn official_host(host: &str) -> bool {
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    host == "rustdesk.com" || host.ends_with(".rustdesk.com")
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -41,6 +62,10 @@ fn secure_endpoint(
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-'))
     {
         bail!("Private WebSocket connections require a DNS name");
+    }
+
+    if official_host(&host) {
+        bail!("Public RustDesk servers are disabled for private WSS");
     }
 
     // Only trust ports in local settings. The target may carry a synthetic
@@ -94,9 +119,13 @@ async fn connect(target: &str, service: Service, ms_timeout: u64) -> ResultType<
         &Config::get_option(OPTION_RELAY_SERVER),
         &Config::get_option(OPTION_WEBSOCKET_PORT),
     )?;
-    Ok(Stream::WebSocket(
-        WsFramedStream::new(url, None, ms_timeout).await?,
-    ))
+    let fingerprint = Config::get_option(OPTION_WSS_CERT_FINGERPRINT);
+    let ws = if fingerprint.is_empty() {
+        WsFramedStream::new(url, None, ms_timeout).await?
+    } else {
+        WsFramedStream::new_with_tls_config(&url, ms_timeout, pin::config(&fingerprint)?).await?
+    };
+    Ok(Stream::WebSocket(ws))
 }
 
 #[cfg(test)]
@@ -136,6 +165,16 @@ mod tests {
         }
         for port in ["0", "65536", "abc"] {
             assert!(secure_endpoint("rd:21116", Service::Id, "rd", "", port).is_err());
+        }
+    }
+
+    #[test]
+    fn private_endpoints_reject_official_hosts() {
+        for service in [Service::Id, Service::Relay] {
+            for host in ["rustdesk.com:443", "RS-NY.RustDesk.Com.:21116"] {
+                assert!(secure_endpoint(host, service, "rd", "", "").is_err());
+            }
+            assert!(secure_endpoint("my-rustdesk.com:443", service, "rd", "", "").is_ok());
         }
     }
 

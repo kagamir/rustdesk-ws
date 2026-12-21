@@ -91,6 +91,8 @@ pub struct ConnectionMeta {
     pub control_permissions: Option<ControlPermissions>,
     pub controlled_context: Option<ControlledContext>,
     pub is_kcp: bool,
+    // Set locally only after the hbbr request, never from remote metadata.
+    pub(crate) via_relay: bool,
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -218,6 +220,10 @@ pub async fn create_tcp_connection(
     secure: bool,
     meta: ConnectionMeta,
 ) -> ResultType<()> {
+    // Reject direct accepts already in flight when the policy changed.
+    if !meta.via_relay && base::wss::force_relay() {
+        bail!("Direct connection disallowed by relay policy");
+    }
     let mut stream = stream;
     // The address the connection layer keys on, whitelist and admission alike.
     let addr = hbb_common::try_into_v4(addr);
@@ -422,6 +428,10 @@ async fn create_relay_connection_(
         ..Default::default()
     });
     stream.send(&msg_out).await?;
+    let meta = ConnectionMeta {
+        via_relay: true,
+        ..meta
+    };
     create_tcp_connection(server, stream, peer_addr, secure, meta).await?;
     Ok(())
 }

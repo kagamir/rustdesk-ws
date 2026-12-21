@@ -832,6 +832,8 @@ pub struct CheckIfRestart {
     audio_input: String,
     voice_call_input: String,
     ws: String,
+    wss_pin: String,
+    force_relay: bool,
     disable_udp: String,
     allow_insecure_tls_fallback: String,
     api_server: String,
@@ -845,6 +847,8 @@ impl CheckIfRestart {
             audio_input: Config::get_option("audio-input"),
             voice_call_input: Config::get_option("voice-call-input"),
             ws: Config::get_option(OPTION_ALLOW_WEBSOCKET),
+            wss_pin: Config::get_option(keys::OPTION_WSS_CERT_FINGERPRINT),
+            force_relay: base::wss::force_relay(),
             disable_udp: Config::get_option(keys::OPTION_DISABLE_UDP),
             allow_insecure_tls_fallback: Config::get_option(
                 keys::OPTION_ALLOW_INSECURE_TLS_FALLBACK,
@@ -864,6 +868,8 @@ impl Drop for CheckIfRestart {
             || self.stop_service != Config::get_option("stop-service")
             || self.rendezvous_servers != Config::get_rendezvous_servers()
             || self.ws != Config::get_option(OPTION_ALLOW_WEBSOCKET)
+            || self.wss_pin != Config::get_option(keys::OPTION_WSS_CERT_FINGERPRINT)
+            || self.force_relay != base::wss::force_relay()
             || self.disable_udp != Config::get_option(keys::OPTION_DISABLE_UDP)
             || self.api_server != Config::get_option("api-server")
         {

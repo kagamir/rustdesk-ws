@@ -94,7 +94,7 @@ caddy run --config wss/Caddyfile
 
 ## 两端客户端
 
-按仓库原有 [客户端构建说明](../README.md#raw-steps-to-build) 构建本分支，初始化 `libs/hbb_common` 子模块。桌面和移动原生客户端在「设置 → 网络」中使用以下配置。
+按仓库原有 [客户端构建说明](../README.md#raw-steps-to-build) 构建本分支，初始化 `libs/hbb_common` 子模块后执行 `bash wss/prepare-client.sh`。此脚本对客户端子模块应用 [WebSocket 连接补丁](hbb_common.patch)，可以重复执行，发布工作流已包含这一步。桌面和移动原生客户端在「设置 → 网络」中使用以下配置。
 
 | 选项 | 值 |
 | --- | --- |
@@ -103,25 +103,49 @@ caddy run --config wss/Caddyfile
 | API 服务器 | 留空，开源服务端无需 HTTP API |
 | Key | 上一步读取的服务器公钥 |
 | 使用 WebSocket | 开启 |
+| 强制流量中继 | 默认关闭，开启后只允许经中继建立远控会话 |
+| TLS 证书指纹 | 默认留空，使用自签名证书时填写服务器叶证书的 SHA-256 指纹 |
 | 允许回退到不安全的 TLS 连接 | 关闭，开启时私有 WSS 会拒绝连接 |
 
 两端都填相同的 ID 服务器，无需输入 `wss://` 或路径。支持 1–65535 的端口。例如填 `rd.example.com:8443`，注册、心跳和在线查询走 `wss://rd.example.com:8443/ws/id`，中继走 `wss://rd.example.com:8443/ws/relay`。使用独立中继域名时可在中继服务器填 `relay.example.com:9443`。
 
 旧版 `RustDesk2.toml` 的 `[options]` 中若已设置 `websocket-port`，这个值仍会优先用于本机配置的服务器。要直接使用界面中填写的端口，请移除该覆盖项。
 
-开启 WebSocket 并配置自建 ID 服务器后，按 ID 连接使用 WSS 中继，禁用 WebRTC 直连。已有私服若依赖明文 WS 或 IP 地址，需要改用域名和可信证书。关闭 WebSocket 后沿用原生连接方式。手动直连 IP、局域网发现、显式配置的 HTTP API 和第三方 Web 客户端不在此模式的范围内。原版开源服务端不提供的改 ID 功能仍不支持。
+### 网络范围
+
+开启 WebSocket 并配置自建 ID 服务器后，按 ID 连接使用 WSS 中继。客户端不再向官方服务器检查更新，拒绝官方域名的 ID、中继和 API 地址，也不允许通过 `@public` 切回官方服务。这里构建的 hbbs 也关闭了上游版本检查。主动点击帮助链接仍会打开外部浏览器。关闭 WebSocket 后沿用原生连接方式。第三方 Web 客户端不在此改动范围内。
+
+局域网发现与被控端的直接 IP 访问默认关闭。需要局域网发现时，在安全设置中取消「拒绝局域网发现」。开启「强制流量中继」后，控制端和被控端都禁止 IP 或域名直连、局域网发现、网络唤醒、TCP 和 UDP 打洞、IPv6 P2P 及 WebRTC。中继失败会返回连接错误，不会回退直连。开启后已有的直连会话会在下一次状态检查时断开，需要重新连接。设备注册和在线查询继续通过 ID 服务器，显式配置的自建 HTTP API 仍独立访问。
+
+### 自签名证书
+
+在可信的服务器上读取 WSS 入口实际使用的叶证书，复制等号右侧的指纹并通过可信渠道交给两端。支持 64 位十六进制，字节之间可带冒号，大小写均可。
+
+```sh
+openssl x509 -in server.crt -noout -fingerprint -sha256
+```
+
+指纹为空时仍校验常规证书链和域名，不接受未受信的自签名证书。填写后只信任该证书，仍检查域名、有效期和 TLS 握手签名。证书的 SAN 应包含使用的域名。指纹用于注册、在线查询、连接协商与中继，两个入口需要出示同一张证书。证书续签后需要更新指纹，不能用 RustDesk 的 `id_ed25519.pub` 代替。HTTP API 和代理服务器的证书不使用该指纹。
 
 Caddy 终止 TLS。RustDesk 自身的会话加密、身份校验、桌面编码、键鼠和文件传输协议保持原样。网络观察者仍可看到目标地址、流量大小与时间分布。
 
 ## 本地验证
 
-在仓库根目录运行，需 Linux、Caddy 2、curl 和 Python 3。测试使用独立临时目录、临时 CA 和本机端口 31115–31119、34443，不安装系统根证书。调试版可将二进制目录作为脚本参数传入。
+在仓库根目录运行，需 Linux、Caddy 2、OpenSSL、curl 和 Python 3。测试使用独立临时目录、临时 CA 和本机端口 31115–31119、34443–34444，不安装系统根证书。调试版可将二进制目录作为脚本参数传入。
 
 ```sh
 git submodule update --init libs/hbb_common
+bash wss/prepare-client.sh
 cargo test --locked -p base --lib
 (cd target/wss-server && cargo test --locked -p hbbs)
 ./wss/smoke.sh
 ```
 
-测试通过原生 Rust 传输层连接真实的 Caddy、hbbs 和 hbbr，覆盖证书拒绝、注册冲突、重连、心跳和过期、在线查询、签名验证、中继重试及加密数据往返。测试未启动图形界面。
+测试通过原生 Rust 传输层连接真实的 Caddy、hbbs 和 hbbr，覆盖可信和自签名证书、指纹错误和清空、注册冲突、重连、心跳和过期、在线查询、签名验证、中继重试及加密数据往返。测试未启动图形界面。
+
+已配置 Linux 客户端编译依赖时，可以单独验证官方 API、更新检查和已建立的直连。以下用例会改动进程内的配置，需分开执行。
+
+```sh
+cargo test --locked --lib --features linux-pkg-config -- --ignored --exact common::tests::private_wss_never_dials_the_public_api_or_updater
+cargo test --locked --lib --features linux-pkg-config -- --ignored --exact port_forward::login_tests::relay_policy_cuts_off_direct_forwarding_and_blocks_new_dials
+```

@@ -22,10 +22,11 @@ class HttpService {
     if (!useFlutterHttp) {
       final enableFlutterHttpOnRust =
           mainGetLocalBoolOptionSync(kOptionEnableFlutterHttpOnRust);
-      // Use flutter http if:
-      // Not `enableFlutterHttpOnRust` and no proxy is set
-      useFlutterHttp =
-          !(enableFlutterHttpOnRust || await bind.mainGetProxyStatus());
+      // Private WSS uses the native endpoint and redirect policy for all API calls.
+      useFlutterHttp = !enableFlutterHttpOnRust &&
+          !await bind.mainGetProxyStatus() &&
+          !(mainGetBoolOptionSync(kOptionAllowWebSocket) &&
+              !await bind.mainIsUsingPublicServer());
     }
 
     if (useFlutterHttp) {

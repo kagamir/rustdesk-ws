@@ -351,3 +351,15 @@ index 9033b9f..003ed18 100644
                      break;
                  }
              }
+diff --git a/src/main.rs b/src/main.rs
+index d422c3c..080579c 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -33,7 +33,6 @@ fn main() -> ResultType<()> {
+     let bind_addr = parse_bind_address(&get_arg("bind"))?;
+     let rmem = get_arg("rmem").parse::<usize>().unwrap_or(RMEM);
+     let serial: i32 = get_arg("serial").parse().unwrap_or(0);
+-    crate::common::check_software_update();
+     RendezvousServer::start_with_bind(
+         bind_addr,
+         port,

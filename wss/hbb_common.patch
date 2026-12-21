@@ -1,0 +1,109 @@
+diff --git a/src/config.rs b/src/config.rs
+index 3a84920..07ad949 100644
+--- a/src/config.rs
++++ b/src/config.rs
+@@ -2973,5 +2973,7 @@ pub fn is_disable_installation() -> bool {
+ // sciter: Does not have the function, but it should be kept the same.
+ pub fn option2bool(option: &str, value: &str) -> bool {
+-    if option.starts_with("enable-") {
++    if option == "enable-lan-discovery" || option == "force-relay-only" {
++        value == "Y"
++    } else if option.starts_with("enable-") {
+         value != "N"
+     } else if option.starts_with("allow-")
+diff --git a/src/websocket.rs b/src/websocket.rs
+index 02f0b12..91cf767 100644
+--- a/src/websocket.rs
++++ b/src/websocket.rs
+@@ -137,4 +137,5 @@ impl WsFramedStream {
+             danger_accept_invalid_cert,
+             danger_accept_invalid_cert,
++            None,
+         )
+         .await
+@@ -151,4 +152,5 @@ impl WsFramedStream {
+         danger_accept_invalid_cert: Option<bool>,
+         original_danger_accept_invalid_certs: Option<bool>,
++        fixed_tls: Option<Arc<tokio_rustls::rustls::ClientConfig>>,
+     ) -> ResultType<(WsStream, SocketAddr)> {
+         let ws_config = None;
+@@ -156,6 +158,9 @@ impl WsFramedStream {
+             .into_client_request()
+             .map_err(|e| Error::new(ErrorKind::Other, e))?;
+-        let connector =
+-            Self::get_connector(&tls_type, danger_accept_invalid_cert.unwrap_or(false))?;
++        let fixed = fixed_tls.is_some();
++        let connector = match fixed_tls {
++            Some(config) => Some(Connector::Rustls(config)),
++            None => Self::get_connector(&tls_type, danger_accept_invalid_cert.unwrap_or(false))?,
++        };
+         let result = if let Some(proxy_conf) = proxy_conf {
+             let host = request.uri().host().ok_or_else(|| {
+@@ -211,5 +216,7 @@ impl WsFramedStream {
+         match result {
+             Ok(stream) => {
+-                upsert_tls_cache(url, tls_type, danger_accept_invalid_cert.unwrap_or(false));
++                if !fixed {
++                    upsert_tls_cache(url, tls_type, danger_accept_invalid_cert.unwrap_or(false));
++                }
+                 match stream {
+                     Either::Left(stream) => {
+@@ -222,4 +229,5 @@ impl WsFramedStream {
+                 }
+             }
++            Err(e) if fixed => Err(e.into()),
+             Err(e) => match (tls_type, is_tls_type_cached, danger_accept_invalid_cert) {
+                 (TlsType::Rustls, _, None) => {
+@@ -238,4 +246,5 @@ impl WsFramedStream {
+                         Some(true),
+                         original_danger_accept_invalid_certs,
++                        None,
+                     )
+                     .await
+@@ -256,4 +265,5 @@ impl WsFramedStream {
+                         original_danger_accept_invalid_certs,
+                         original_danger_accept_invalid_certs,
++                        None,
+                     )
+                     .await
+@@ -274,4 +284,5 @@ impl WsFramedStream {
+                         Some(true),
+                         original_danger_accept_invalid_certs,
++                        None,
+                     )
+                     .await
+@@ -300,4 +311,34 @@ impl WsFramedStream {
+     }
+
++    /// Use only the supplied TLS policy, including over a configured proxy.
++    pub async fn new_with_tls_config(
++        url: &str,
++        ms_timeout: u64,
++        config: tokio_rustls::rustls::ClientConfig,
++    ) -> ResultType<Self> {
++        if !url.starts_with("wss://") {
++            return Err(Error::new(ErrorKind::InvalidInput, "WSS required").into());
++        }
++        let proxy = Config::get_socks();
++        let (stream, addr) = Self::try_connect(
++            url,
++            None,
++            proxy.as_ref(),
++            ms_timeout,
++            TlsType::Rustls,
++            true,
++            Some(false),
++            Some(false),
++            Some(Arc::new(config)),
++        )
++        .await?;
++        Ok(Self {
++            stream,
++            addr,
++            encrypt: None,
++            send_timeout: ms_timeout,
++        })
++    }
++
+     pub async fn new<T: AsRef<str>>(
+         url: T,

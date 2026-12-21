@@ -121,11 +121,11 @@ pub async fn listen(
                 let mut forward = Framed::new(forward, BytesCodec::new());
                 let mut close_port_forward = false;
                 match connect_and_login(&id, &password, &mut ui_receiver, interface.clone(), &mut forward, key, token, is_rdp, &mut close_port_forward, &remote_host, remote_port).await {
-                    Ok(Some((stream, kcp))) => {
+                    Ok(Some((stream, kcp, direct))) => {
                         let interface = interface.clone();
                         tokio::spawn(async move {
                             let _kcp = kcp;
-                            if let Err(err) = run_forward(forward, stream).await {
+                            if let Err(err) = run_forward(forward, stream, direct).await {
                                 interface.msgbox("error", "Error", &err.to_string(), "");
                             }
                             log::info!("connection from {:?} closed", addr);
@@ -169,7 +169,7 @@ async fn connect_and_login(
     close_port_forward: &mut bool,
     remote_host: &str,
     remote_port: i32,
-) -> ResultType<Option<(Stream, Option<crate::kcp_stream::KcpStream>)>> {
+) -> ResultType<Option<(Stream, Option<crate::kcp_stream::KcpStream>, bool)>> {
     let conn_type = if is_rdp {
         ConnType::RDP
     } else {
@@ -192,9 +192,12 @@ async fn connect_and_login(
     let mut pending_login = None;
 
     let _keep_it = hc_connection(feedback, rendezvous_server, token).await;
-
+    let direct = direct || matches!(stream, Stream::WebRTC(_));
+    let relay_only = base::wss::wait_for_relay_only();
+    tokio::pin!(relay_only);
     loop {
         tokio::select! {
+            _ = &mut relay_only, if direct => bail!("Relay required"),
             res = timeout(READ_TIMEOUT, stream.next()) => match res {
                 Err(_) => {
                     bail!("Timeout");
@@ -269,7 +272,7 @@ async fn connect_and_login(
     if !buffer.is_empty() {
         allow_err!(stream.send_bytes(buffer.into()).await);
     }
-    Ok(Some((stream, kcp)))
+    Ok(Some((stream, kcp, direct)))
 }
 
 
@@ -375,7 +378,7 @@ async fn establish_tunnel(
     let mut close_port_forward = false;
     match connect_and_login_mux(id, password, ui_receiver, interface.clone(), &mut forward, key, token, is_rdp, &mut close_port_forward, remote_host, remote_port).await {
         Ok(Some(outcome)) if outcome.mux => {
-            let handle = tunnel.set_muxed(outcome.stream, outcome.kcp, interface.clone());
+            let handle = tunnel.set_muxed(outcome.stream, outcome.kcp, interface.clone(), outcome.direct);
             if !outcome.local_eof {
                 let (socket, prebuf) = take_socket(forward, outcome.prebuf);
                 if let Err(e) = handle.open(remote_host, remote_port, socket, prebuf) {
@@ -447,9 +450,12 @@ async fn connect_and_login_mux(
     let mut pending_login = None;
 
     let _keep_it = hc_connection(feedback, rendezvous_server, token).await;
-
+    let direct = direct || matches!(stream, Stream::WebRTC(_));
+    let relay_only = base::wss::wait_for_relay_only();
+    tokio::pin!(relay_only);
     loop {
         tokio::select! {
+            _ = &mut relay_only, if direct => bail!("Relay required"),
             res = timeout(READ_TIMEOUT, stream.next()) => match res {
                 Err(_) => {
                     bail!("Timeout");
@@ -525,6 +531,7 @@ async fn connect_and_login_mux(
         }
     }
     Ok(Some(LoginOutcome {
+        direct,
         stream,
         kcp,
         mux,
@@ -540,6 +547,7 @@ fn run_legacy(
     addr: std::net::SocketAddr,
     interface: impl Interface,
 ) {
+    let direct = outcome.direct;
     let mut stream = outcome.stream;
     let prebuf = outcome.prebuf;
     let kcp = outcome.kcp;
@@ -549,7 +557,7 @@ fn run_legacy(
         if !prebuf.is_empty() {
             allow_err!(stream.send_bytes(prebuf.into()).await);
         }
-        if let Err(err) = run_forward(forward, stream).await {
+        if let Err(err) = run_forward(forward, stream, direct).await {
             interface.msgbox("error", "Error", &err.to_string(), "");
         }
         log::info!("connection from {:?} closed", addr);
@@ -557,6 +565,7 @@ fn run_legacy(
 }
 
 struct LoginOutcome {
+    direct: bool,
     stream: Stream,
     // Drives a KCP stream's UDP I/O; dropping it kills the stream.
     kcp: Option<crate::kcp_stream::KcpStream>,
@@ -605,12 +614,19 @@ pub async fn wait_for_tunnel_close_reasons() {
     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
 }
 
-async fn run_forward(forward: Framed<TcpStream, BytesCodec>, stream: Stream) -> ResultType<()> {
+async fn run_forward(
+    forward: Framed<TcpStream, BytesCodec>,
+    stream: Stream,
+    direct: bool,
+) -> ResultType<()> {
     log::info!("new port forwarding connection started");
     let mut forward = forward;
     let mut stream = stream;
+    let relay_only = base::wss::wait_for_relay_only();
+    tokio::pin!(relay_only);
     loop {
         tokio::select! {
+            _ = &mut relay_only, if direct => bail!("Relay required"),
             res = forward.next() => {
                 if let Some(Ok(bytes)) = res {
                     allow_err!(stream.send_bytes(bytes.into()).await);
@@ -706,6 +722,45 @@ mod login_tests {
             Stream::Tcp(FramedStream::from(client, addr)),
             Stream::Tcp(FramedStream::from(server, addr)),
         )
+    }
+
+    // Run alone with --ignored --exact. This test changes process-wide policy.
+    #[tokio::test]
+    #[ignore = "requires isolated RustDesk settings"]
+    async fn relay_policy_cuts_off_direct_forwarding_and_blocks_new_dials() {
+        use base::config::keys::*;
+        use hbb_common::config::OVERWRITE_SETTINGS;
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let target = listener.local_addr().unwrap();
+        let app = TcpStream::connect(target).await.unwrap();
+        let (forward, _) = listener.accept().await.unwrap();
+        let (stream, peer) = loopback().await;
+        let forwarding = tokio::spawn(run_forward(
+            Framed::new(forward, BytesCodec::new()),
+            stream,
+            true,
+        ));
+        sleep(Duration::from_millis(50)).await;
+        assert!(!forwarding.is_finished());
+        OVERWRITE_SETTINGS
+            .write()
+            .unwrap()
+            .insert(OPTION_FORCE_RELAY_ONLY.into(), "Y".into());
+        let result = timeout(2_500, forwarding).await.unwrap().unwrap();
+        assert!(result.unwrap_err().to_string().contains("Relay required"));
+        drop((app, peer));
+
+        let ui = window();
+        let id = target.to_string();
+        ui.lc.write().unwrap().initialize(
+            id.clone(), ConnType::PORT_FORWARD, None, false, None, None, None, "",
+        );
+        assert!(ui.is_force_relay());
+        let result = Client::start(&id, "", "", ConnType::PORT_FORWARD, ui).await;
+        assert!(result.err().unwrap().to_string().contains("relay policy"));
+        assert!(timeout(100, listener.accept()).await.is_err());
     }
 
     async fn login_at(peer: &mut Stream) -> LoginRequest {

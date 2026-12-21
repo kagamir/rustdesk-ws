@@ -591,6 +591,7 @@ impl Connection<'_> {
             control_permissions,
             controlled_context,
             is_kcp,
+            via_relay,
         } = meta;
         // Android is not supported yet, so we always set control_permissions to None.
         #[cfg(target_os = "android")]
@@ -1272,6 +1273,11 @@ impl Connection<'_> {
                     }
                 }
                 _ = second_timer.tick() => {
+                    if !via_relay && base::wss::force_relay() {
+                        conn.port_forward_socket = None;
+                        conn.on_close("Relay required", true).await;
+                        break;
+                    }
                     #[cfg(windows)]
                     conn.portable_check();
                     #[cfg(windows)]
@@ -1342,7 +1348,7 @@ impl Connection<'_> {
             }
         }
         video_service::notify_video_frame_fetched_by_conn_id(id, None);
-        if let Err(err) = conn.try_port_forward_loop(&mut rx_from_cm).await {
+        if let Err(err) = conn.try_port_forward_loop(&mut rx_from_cm, via_relay).await {
             conn.on_close(&err.to_string(), false).await;
             raii::AuthedConnID::check_remove_session(conn.inner.id(), conn.session_key());
         }
@@ -1463,14 +1469,18 @@ impl Connection<'_> {
     async fn try_port_forward_loop(
         &mut self,
         rx_from_cm: &mut mpsc::UnboundedReceiver<Data>,
+        via_relay: bool,
     ) -> ResultType<()> {
         let mut last_recv_time = Instant::now();
         if let Some(mut forward) = self.port_forward_socket.take() {
             log::info!("Running port forwarding loop");
             self.stream.set_raw();
             let mut hbbs_rx = crate::hbbs_http::sync::signal_receiver();
+            let relay_only = base::wss::wait_for_relay_only();
+            tokio::pin!(relay_only);
             loop {
                 tokio::select! {
+                    _ = &mut relay_only, if !via_relay => bail!("Relay required"),
                     Some(data) = rx_from_cm.recv() => {
                         match data {
                             ipc::Data::Close => {

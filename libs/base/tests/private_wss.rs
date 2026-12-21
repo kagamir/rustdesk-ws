@@ -192,3 +192,36 @@ async fn private_session() {
     }
     panic!("host still online after disconnect");
 }
+
+#[tokio::test]
+#[ignore = "requires the isolated Caddy fixture in wss/smoke.sh"]
+async fn pinned_certificate() {
+    configure();
+    let pin = std::env::var("TEST_WSS_PIN").unwrap();
+    let set_pin = |value: &str| {
+        OVERWRITE_SETTINGS
+            .write()
+            .unwrap()
+            .insert(OPTION_WSS_CERT_FINGERPRINT.into(), value.into());
+    };
+    let port = std::env::var("TEST_WSS_PORT").unwrap();
+    OVERWRITE_SETTINGS
+        .write()
+        .unwrap()
+        .insert(OPTION_WEBSOCKET_PORT.into(), port.clone());
+    let trusted = port == "34443";
+    assert_eq!(wss::connect_tcp(SERVER, 5_000).await.is_ok(), trusted);
+    for invalid in ["not-a-pin", &"00".repeat(32)] {
+        set_pin(invalid);
+        assert!(wss::connect_tcp(SERVER, 5_000).await.is_err());
+        assert!(wss::connect_relay(RELAY, 5_000).await.is_err());
+    }
+    set_pin(&pin);
+    let id = open(SERVER).await;
+    let relay = wss::connect_relay(RELAY, 5_000).await.unwrap();
+    assert!(matches!(relay, Stream::WebSocket(_)));
+    drop((id, relay));
+    // A pinned connection must not leak its trust into the ordinary TLS cache.
+    set_pin("");
+    assert_eq!(wss::connect_relay(RELAY, 5_000).await.is_ok(), trusted);
+}

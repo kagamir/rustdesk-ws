@@ -120,6 +120,7 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
         WidgetsBindingObserver {
   late PageController controller;
   late Rx<SettingsTabKey> selectedTab;
+  final _relayOnly = (!isWeb && mainGetBoolOptionSync(kOptionForceRelayOnly)).obs;
 
   @override
   bool get wantKeepAlive => true;
@@ -225,13 +226,13 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
     for (final tab in DesktopSettingPage.tabKeys) {
       switch (tab) {
         case SettingsTabKey.general:
-          children.add(const _General());
+          children.add(_General(_relayOnly));
           break;
         case SettingsTabKey.safety:
-          children.add(const _Safety());
+          children.add(_Safety(_relayOnly));
           break;
         case SettingsTabKey.network:
-          children.add(const _Network());
+          children.add(_Network(_relayOnly));
           break;
         case SettingsTabKey.display:
           children.add(const _Display());
@@ -397,7 +398,8 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
 //#region pages
 
 class _General extends StatefulWidget {
-  const _General({Key? key}) : super(key: key);
+  final RxBool relayOnly;
+  const _General(this.relayOnly, {Key? key}) : super(key: key);
 
   @override
   State<_General> createState() => _GeneralState();
@@ -422,7 +424,7 @@ class _GeneralState extends State<_General> {
         if (!isWeb) audio(context),
         if (!isWeb) record(context),
         if (!isWeb) WaylandCard(),
-        other(),
+        Obx(() => other()),
         if (!bind.isIncomingOnly()) keyboardShortcuts(),
       ],
     ).marginOnly(bottom: _kListViewBottomMargin);
@@ -522,6 +524,7 @@ class _GeneralState extends State<_General> {
   }
 
   Widget other() {
+    final relayOnly = widget.relayOnly.value;
     final incomingOnly = bind.isIncomingOnly();
     final outgoingOnly = bind.isOutgoingOnly();
     final showAutoUpdate = (isWindows && bind.mainIsInstalled()) ||
@@ -601,13 +604,6 @@ class _GeneralState extends State<_General> {
             ),
           ),
       ],
-      if (!isWeb && !bind.isCustomClient())
-        _OptionCheckBox(
-          context,
-          'Check for software update on startup',
-          kOptionEnableCheckUpdate,
-          isServer: false,
-        ),
       if (showAutoUpdate)
         _OptionCheckBox(
           context,
@@ -621,7 +617,7 @@ class _GeneralState extends State<_General> {
           'Capture screen using DirectX',
           kOptionDirectxCapture,
         ),
-      if (!isWeb && !incomingOnly) ...[
+      if (!isWeb && !incomingOnly && !relayOnly) ...[
         _OptionCheckBox(
           context,
           'Enable TCP hole punching',
@@ -641,7 +637,7 @@ class _GeneralState extends State<_General> {
           isServer: false,
         ),
       ],
-      if (!incomingOnly) ...webrtcOptions(context),
+      if (!incomingOnly && !relayOnly) ...webrtcOptions(context),
       if (!isWeb && !incomingOnly)
         Tooltip(
           message: translate('sync-clipboard-between-sessions-tip'),
@@ -1019,7 +1015,8 @@ enum _AccessMode {
 }
 
 class _Safety extends StatefulWidget {
-  const _Safety({Key? key}) : super(key: key);
+  final RxBool relayOnly;
+  const _Safety(this.relayOnly, {Key? key}) : super(key: key);
 
   @override
   State<_Safety> createState() => _SafetyState();
@@ -1050,7 +1047,7 @@ class _SafetyState extends State<_Safety> with AutomaticKeepAliveClientMixin {
                 _Card(title: '2FA', children: [tfa()]),
                 if (!isChangeIdDisabled())
                   _Card(title: 'ID', children: [changeId()]),
-                more(context),
+                Obx(() => more(context)),
               ]),
             ),
           ],
@@ -1463,9 +1460,11 @@ class _SafetyState extends State<_Safety> with AutomaticKeepAliveClientMixin {
     bool enabled = !locked;
     return _Card(title: 'Security', children: [
       shareRdp(context, enabled),
-      _OptionCheckBox(context, 'Deny LAN discovery', 'enable-lan-discovery',
-          reverse: true, enabled: enabled),
-      ...directIp(context),
+      _OptionCheckBox(context, 'Deny LAN discovery', kOptionEnableLanDiscovery,
+          reverse: true,
+          enabled: enabled,
+          fakeValue: widget.relayOnly.value ? true : null),
+      if (!widget.relayOnly.value) ...directIp(context),
       whitelist(),
       idWhitelist(),
       ...autoDisconnect(context),
@@ -1807,7 +1806,8 @@ class _SafetyState extends State<_Safety> with AutomaticKeepAliveClientMixin {
 }
 
 class _Network extends StatefulWidget {
-  const _Network({Key? key}) : super(key: key);
+  final RxBool relayOnly;
+  const _Network(this.relayOnly, {Key? key}) : super(key: key);
 
   @override
   State<_Network> createState() => _NetworkState();
@@ -1916,8 +1916,12 @@ class _NetworkState extends State<_Network> with AutomaticKeepAliveClientMixin {
             value: mainGetBoolOptionSync(optionKey),
             onChanged: locked || isOptionFixed(optionKey)
                 ? null
-                : (value) {
-                    mainSetBoolOption(optionKey, value);
+                : (value) async {
+                    await mainSetBoolOption(optionKey, value);
+                    if (!mounted) return;
+                    if (optionKey == kOptionForceRelayOnly) {
+                      widget.relayOnly.value = mainGetBoolOptionSync(optionKey);
+                    }
                     setState(() {});
                   },
           ),
@@ -1946,13 +1950,34 @@ class _NetworkState extends State<_Network> with AutomaticKeepAliveClientMixin {
                   title: 'Socks5/Http(s) Proxy',
                   onTap: changeSocks5Proxy,
                 ),
-              if (!hideWebSocket && (!hideServer || !hideProxy)) divider,
+              if (!isWeb) ...[
+                if (!hideServer || !hideProxy) divider,
+                switchWidget(Icons.swap_horiz, 'Force traffic through relay',
+                    'force-relay-only-tip', kOptionForceRelayOnly),
+              ],
+              if (!hideWebSocket) divider,
               if (!hideWebSocket)
                 switchWidget(
                     Icons.web_asset_outlined,
                     'Use WebSocket',
                     'websocket_tip',
                     kOptionAllowWebSocket),
+              if (!hideWebSocket) ...[
+                divider,
+                listTile(
+                  icon: Icons.fingerprint,
+                  title: 'TLS certificate fingerprint',
+                  onTap: isOptionFixed(kOptionWssCertFingerprint)
+                      ? null
+                      : () async {
+                          await showWssFingerprintDialog();
+                          if (mounted) setState(() {});
+                        },
+                  trailing: Icon(bind.mainGetOptionSync(key: kOptionWssCertFingerprint).isEmpty
+                      ? Icons.chevron_right
+                      : Icons.verified_outlined),
+                ),
+              ],
               if (!isWeb)
                 futureBuilder(
                   future: bind.mainIsUsingPublicServer(),

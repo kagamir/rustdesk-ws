@@ -69,6 +69,65 @@ class RegexValidationRule extends ValidationRule {
   }
 }
 
+bool validWssFingerprint(String value) {
+  final pin = value.trim();
+  return pin.isEmpty ||
+      RegExp(r'^[0-9a-fA-F]{64}$').hasMatch(pin) ||
+      RegExp(r'^(?:[0-9a-fA-F]{2}:){31}[0-9a-fA-F]{2}$').hasMatch(pin);
+}
+
+Future<void> showWssFingerprintDialog() async {
+  const key = kOptionWssCertFingerprint;
+  if (isOptionFixed(key)) return;
+  final form = GlobalKey<FormState>();
+  var value = bind.mainGetOptionSync(key: key);
+  await gFFI.dialogManager.show((setState, close, context) {
+    submit() async {
+      if (form.currentState?.validate() != true) return;
+      final pin = value.trim().replaceAll(':', '').toUpperCase();
+      await bind.mainSetOption(key: key, value: pin);
+      close();
+    }
+
+    return CustomAlertDialog(
+      title: Text(translate('TLS certificate fingerprint')),
+      content: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(translate('wss-fingerprint-tip')),
+          const SizedBox(height: 12),
+          Form(
+            key: form,
+            child: TextFormField(
+              initialValue: value,
+              autofocus: true,
+              autocorrect: false,
+              enableSuggestions: false,
+              minLines: 2,
+              maxLines: 4,
+              decoration: const InputDecoration(
+                labelText: 'SHA-256',
+                border: OutlineInputBorder(),
+                errorMaxLines: 3,
+              ),
+              onChanged: (v) => value = v,
+              validator: (v) => validWssFingerprint(v ?? '')
+                  ? null
+                  : translate('invalid-wss-fingerprint'),
+            ).workaroundFreezeLinuxMint(),
+          ),
+        ],
+      ),
+      actions: [
+        dialogButton('Cancel', onPressed: close, isOutline: true),
+        dialogButton('OK', onPressed: submit),
+      ],
+      onSubmit: submit,
+      onCancel: close,
+    );
+  });
+}
+
 void changeIdDialog() {
   var newId = "";
   var msg = "";

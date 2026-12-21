@@ -834,5 +834,10 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Enable Unicode input", "启用 Unicode 输入"),
         ("unicode-input-tip", "捕获 KeePassXC 自动输入等工具发送的 Unicode 文本。需要使用输入源 1。"),
         ("Remote terminal access requires an active desktop session", "访问远程终端需要一个活动的桌面会话"),
+        ("Force traffic through relay", "强制流量中继"),
+        ("force-relay-only-tip", "新会话只通过中继连接。禁用 IP 直连、局域网发现、打洞和 WebRTC。已有直连会话将断开，请重新连接。"),
+        ("TLS certificate fingerprint", "TLS 证书指纹"),
+        ("wss-fingerprint-tip", "自建 WSS 可填写从可信渠道获取的服务器证书 SHA-256 指纹。ID 服务器和中继服务器都必须匹配。留空时使用常规证书校验。"),
+        ("invalid-wss-fingerprint", "请输入 64 位十六进制字符，可用冒号分隔每两个字符。"),
     ].iter().cloned().collect();
 }

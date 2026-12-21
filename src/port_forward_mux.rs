@@ -474,7 +474,7 @@ mod tunnel {
             }
         }
 
-        pub fn set_muxed(&self, mut stream: Stream, kcp: Option<crate::kcp_stream::KcpStream>, interface: impl Interface) -> Arc<TunnelHandle> {
+        pub fn set_muxed(&self, mut stream: Stream, kcp: Option<crate::kcp_stream::KcpStream>, interface: impl Interface, direct: bool) -> Arc<TunnelHandle> {
             cap_packet_size(&mut stream);
             let (data_tx, data_rx) = mpsc::channel(DATA_QUEUE_FRAMES);
             let (control_tx, control_rx) = mpsc::unbounded_channel();
@@ -499,6 +499,7 @@ mod tunnel {
                 interface,
                 state,
                 self.lifetime.subscribe(),
+                direct,
             ));
             handle
         }
@@ -705,9 +706,13 @@ mod tunnel {
         interface: impl Interface,
         state: watch::Sender<TunnelState>,
         mut lifetime: watch::Receiver<()>,
+        direct: bool,
     ) {
+        let relay_only = base::wss::wait_for_relay_only();
+        tokio::pin!(relay_only);
         let err = loop {
             tokio::select! {
+                _ = &mut relay_only, if direct => break "relay required".to_owned(),
                 Some(msg) = control_rx.recv() => {
                     if let Err(e) = stream.send(&msg).await {
                         break format!("send failed: {}", e);
@@ -1022,7 +1027,7 @@ mod tests {
                 let addr = ours.peer_addr().unwrap();
                 let t = Tunnel::new();
                 t.claim();
-                let _h = t.set_muxed(Stream::Tcp(FramedStream::from(ours, addr)), None, NoUi::default());
+                let _h = t.set_muxed(Stream::Tcp(FramedStream::from(ours, addr)), None, NoUi::default(), false);
                 assert!(matches!(t.claim(), Claim::Muxed(_)));
                 // The codec's three-byte header form, declaring one byte more
                 // than the cap, and nothing behind it: an uncapped codec waits
@@ -1043,7 +1048,7 @@ mod tests {
                 let (ours, mut peer) = stream_pair().await;
                 let t = Tunnel::new();
                 assert!(matches!(t.claim(), Claim::Claimed));
-                let h = t.set_muxed(ours, None, NoUi::default());
+                let h = t.set_muxed(ours, None, NoUi::default(), false);
                 let (mut app, sock) = local_pair().await;
                 h.open("localhost", 80, sock, b"GET / HTTP/1.0\r\n\r\n".to_vec()).unwrap();
                 let open = recv_frame(&mut peer).await;
@@ -1075,7 +1080,7 @@ mod tests {
                 let (ours, mut peer) = stream_pair().await;
                 let t = Tunnel::new();
                 assert!(matches!(t.claim(), Claim::Claimed));
-                let h = t.set_muxed(ours, None, NoUi::default());
+                let h = t.set_muxed(ours, None, NoUi::default(), false);
                 let (app, sock) = local_pair().await;
                 h.open("localhost", 80, sock, Vec::new()).unwrap();
                 let id = match recv_frame(&mut peer).await.union {
@@ -1104,7 +1109,7 @@ mod tests {
                 let t = Tunnel::new();
                 assert!(matches!(t.claim(), Claim::Claimed));
                 let ui = NoUi::default();
-                let h = t.set_muxed(ours, None, ui.clone());
+                let h = t.set_muxed(ours, None, ui.clone(), false);
                 for reason in ["unreachable", "unreachable", "no permission"] {
                     let (mut app, sock) = local_pair().await;
                     h.open("localhost", 1, sock, vec![]).unwrap();
@@ -1131,7 +1136,7 @@ mod tests {
                 let (ours, mut peer) = stream_pair().await;
                 let t = Tunnel::new();
                 t.claim();
-                let h = t.set_muxed(ours, None, NoUi::default());
+                let h = t.set_muxed(ours, None, NoUi::default(), false);
                 let (_app, sock) = local_pair().await;
                 h.open("localhost", 1, sock, vec![]).unwrap();
                 let id = match recv_frame(&mut peer).await.union {
@@ -1159,7 +1164,7 @@ mod tests {
                 let (ours, peer) = stream_pair().await;
                 let t = Tunnel::new();
                 t.claim();
-                let h = t.set_muxed(ours, None, NoUi::default());
+                let h = t.set_muxed(ours, None, NoUi::default(), false);
                 let (mut app_a, sock_a) = local_pair().await;
                 let (mut app_b, sock_b) = local_pair().await;
                 h.open("localhost", 1, sock_a, vec![]).unwrap();
@@ -1174,7 +1179,7 @@ mod tests {
                 // The next accept establishes again on the same `Tunnel`.
                 assert!(matches!(t.claim(), Claim::Claimed));
                 let (ours, mut peer) = stream_pair().await;
-                let h = t.set_muxed(ours, None, NoUi::default());
+                let h = t.set_muxed(ours, None, NoUi::default(), false);
                 let (_app_c, sock_c) = local_pair().await;
                 h.open("localhost", 1, sock_c, vec![]).unwrap();
                 assert!(matches!(
@@ -1206,7 +1211,7 @@ mod tests {
                 let (kcp, ours) = ours.unwrap();
                 let t = Tunnel::new();
                 t.claim();
-                let h = t.set_muxed(ours, Some(kcp), NoUi::default());
+                let h = t.set_muxed(ours, Some(kcp), NoUi::default(), false);
                 let (_app, sock) = local_pair().await;
                 h.open("localhost", 22, sock, vec![]).unwrap();
                 let frame = tokio::time::timeout(Duration::from_secs(5), recv_frame(&mut peer))
@@ -1326,7 +1331,7 @@ mod tests {
             fake_controlled(theirs, format!("127.0.0.1:{}", port));
             let t = Tunnel::new();
             t.claim();
-            let h = t.set_muxed(ours, None, NoUi::default());
+            let h = t.set_muxed(ours, None, NoUi::default(), false);
             (t, h, port)
         }
 

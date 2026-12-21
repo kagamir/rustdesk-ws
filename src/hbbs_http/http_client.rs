@@ -16,7 +16,14 @@ macro_rules! configure_http_client {
     ($builder:expr, $tls_type:expr, $danger_accept_invalid_cert:expr, $Client: ty) => {{
         // https://github.com/rustdesk/rustdesk/issues/11569
         // https://docs.rs/reqwest/latest/reqwest/struct.ClientBuilder.html#method.no_proxy
-        let mut builder = $builder.no_proxy();
+        let mut builder = $builder
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::custom(|attempt| {
+                if base::wss::enabled() && crate::is_public(attempt.url().as_str()) {
+                    return attempt.error("Public RustDesk API disabled for private WSS");
+                }
+                reqwest::redirect::Policy::default().redirect(attempt)
+            }));
 
         match $tls_type {
             TlsType::Plain => {}
@@ -174,7 +181,9 @@ fn create_http_client_with_url_(
     original_danger_accept_invalid_cert: Option<bool>,
 ) -> SyncClient {
     let mut client = create_http_client(tls_type, danger_accept_invalid_cert.unwrap_or(false));
-    if is_tls_type_cached && original_danger_accept_invalid_cert.is_some() {
+    if (is_tls_type_cached && original_danger_accept_invalid_cert.is_some())
+        || (base::wss::enabled() && crate::is_public(url))
+    {
         return client;
     }
     if let Err(e) = client.head(url).send() {
@@ -313,7 +322,9 @@ async fn create_http_client_async_with_url_(
 ) -> AsyncClient {
     let mut client =
         create_http_client_async(tls_type, danger_accept_invalid_cert.unwrap_or(false));
-    if is_tls_type_cached && original_danger_accept_invalid_cert.is_some() {
+    if (is_tls_type_cached && original_danger_accept_invalid_cert.is_some())
+        || (base::wss::enabled() && crate::is_public(url))
+    {
         return client;
     }
     if let Err(e) = client.head(url).send().await {

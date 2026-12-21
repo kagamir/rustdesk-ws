@@ -349,6 +349,10 @@ impl<T: InvokeUiSession> Remote<T> {
                             }
                         }
                         _ = status_timer.tick() => {
+                            if (direct || stream_type.starts_with("WebRTC")) && base::wss::force_relay() {
+                                self.handler.msgbox("error", "Connection Error", "Force traffic through relay", "");
+                                break;
+                            }
                             if self.handler.is_restarting_remote_device()
                                 && last_recv_time.elapsed() >= RESTART_REMOTE_DEVICE_NO_DATA_TIMEOUT
                             {
