@@ -11,7 +11,7 @@
 > [!NOTE]
 > **rustdesk-ws** · [客户端下载与服务端下载](https://github.com/kagamir/rustdesk-ws/releases) · [WSS 部署指南](wss/README.md) · [项目发布流程](.github/workflows/release.yml)
 >
-> 开启 WebSocket 后，ID 服务器可直接填 `rd.example.com:8443`，省略端口默认使用 443。下方上游下载链接不包含本仓库的改动。
+> 本分支只支持自建服务器。未配置 ID 服务器时不会注册，任何模式都不会回退到官方服务。开启 WebSocket 后，ID 服务器可直接填 `rd.example.com:8443`，省略端口默认使用 443。下方上游下载链接不包含本仓库的改动。
 
 > [!Caution]
 > **Misuse Disclaimer:** <br>
@@ -20,9 +20,7 @@
 
 Chat with us: [Discord](https://discord.gg/nDceKgxnkV) | [Twitter](https://twitter.com/rustdesk) | [Reddit](https://www.reddit.com/r/rustdesk) | [YouTube](https://www.youtube.com/@rustdesk)
 
-[![RustDesk Server Pro](https://img.shields.io/badge/RustDesk%20Server%20Pro-Advanced%20Features-blue)](https://rustdesk.com/pricing.html)
-
-Yet another remote desktop solution, written in Rust. Works out of the box with no configuration required. You have full control of your data, with no concerns about security. You can use our rendezvous/relay server, [set up your own](https://rustdesk.com/server), or [write your own rendezvous/relay server](https://github.com/rustdesk/rustdesk-server-demo).
+This fork requires a self-hosted ID server for registration. See the [deployment guide](wss/README.md) for client settings and server setup. The client and server do not check for upstream updates.
 
 ![image](https://user-images.githubusercontent.com/71636191/171661982-430285f0-2e12-4b1d-9957-4a58e375304d.png)
 
@@ -60,9 +58,8 @@ Please download Sciter dynamic library yourself.
   - Windows: vcpkg install libvpx:x64-windows-static libyuv:x64-windows-static opus:x64-windows-static aom:x64-windows-static
   - Linux/macOS: vcpkg install libvpx libyuv opus aom
 
-- run `cargo run`
-
-## [Build](https://rustdesk.com/docs/en/dev/build/)
+- Run `git submodule update --init --recursive` and `bash wss/prepare-client.sh` to apply the self-hosted server policy and WSS support.
+- Run `cargo run`.
 
 ## How to Build on Linux
 

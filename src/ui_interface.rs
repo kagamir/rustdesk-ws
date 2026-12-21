@@ -24,7 +24,6 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use crate::common::SOFTWARE_UPDATE_URL;
 #[cfg(feature = "flutter")]
 use crate::hbbs_http::account;
 #[cfg(not(any(target_os = "ios")))]
@@ -270,6 +269,9 @@ pub fn set_local_option(key: String, value: String) {
 /// by prepending the API server address.
 pub fn resolve_avatar_url(avatar: String) -> String {
     let avatar = avatar.trim().to_owned();
+    if crate::is_public(&avatar) {
+        return String::new();
+    }
     if avatar.starts_with('/') {
         let api_server = get_api_server();
         if !api_server.is_empty() {
@@ -804,18 +806,6 @@ pub fn current_is_wayland() -> bool {
     return crate::platform::linux::current_is_wayland();
     #[cfg(not(target_os = "linux"))]
     return false;
-}
-
-#[inline]
-pub fn get_new_version() -> String {
-    SOFTWARE_UPDATE_URL
-        .lock()
-        .unwrap()
-        .trim_end_matches('/')
-        .rsplit('/')
-        .next()
-        .unwrap_or("")
-        .to_owned()
 }
 
 #[inline]
@@ -1591,6 +1581,9 @@ pub async fn change_id_shared_(id: String, old_id: String) -> &'static str {
     #[cfg(any(target_os = "android", target_os = "ios"))]
     let rendezvous_servers = Config::get_rendezvous_servers();
 
+    if rendezvous_servers.is_empty() {
+        return UNKNOWN_ERROR;
+    }
     let mut futs = Vec::new();
     let err: Arc<Mutex<&str>> = Default::default();
     for rendezvous_server in rendezvous_servers {

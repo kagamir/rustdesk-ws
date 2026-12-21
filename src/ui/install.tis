@@ -50,7 +50,7 @@ class Install: Reactor.Component {
     }
 
     event click $(#agreement) {
-        view.open_url("https://rustdesk.com/privacy");
+        view.open_url("https://github.com/kagamir/rustdesk-ws/blob/master/LICENCE");
     }
 
     event click $(#submit) {

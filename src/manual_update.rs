@@ -122,7 +122,7 @@ fn update_verified_dmg(
         crate::update_metadata::OfflineUpdateMetadataRequirements {
             local_file_name: file_name,
             expected_package_id: &expected_package_id,
-            artifact: crate::updater::current_update_artifact_query(false),
+            artifact: crate::updater::current_update_artifact_query(),
         },
     )?;
     println!("Updating from DMG verified by signed metadata: {dmg_path}");

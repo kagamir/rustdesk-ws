@@ -7,6 +7,7 @@ import 'package:uuid/uuid.dart';
 import 'dart:html' as html;
 
 import 'package:flutter_hbb/consts.dart';
+import 'package:flutter_hbb/utils/service_policy.dart';
 import 'package:flutter_hbb/models/shortcut_model.dart';
 
 final _privateConstructorUsedError = UnsupportedError(
@@ -924,18 +925,16 @@ class RustdeskImpl {
     throw UnimplementedError("mainCheckConnectStatus");
   }
 
-  Future<bool> mainIsUsingPublicServer({dynamic hint}) {
-    return Future(() =>
-        js.context.callMethod('getByName', ["is_using_public_server"]) ==
-        'true');
-  }
-
   Future<void> mainDiscover({dynamic hint}) {
     throw UnimplementedError("mainDiscover");
   }
 
   Future<String> mainGetApiServer({dynamic hint}) {
-    return Future(() => js.context.callMethod('getByName', ['api_server']));
+    return Future(() {
+      final value = js.context.callMethod('getByName', ['api_server']);
+      final uri = value is String ? Uri.tryParse(value) : null;
+      return uri != null && allowsServiceUrl(uri) ? uri.toString() : '';
+    });
   }
 
   Future<void> mainPostRequest(
@@ -1227,10 +1226,6 @@ class RustdeskImpl {
 
   Future<String> mainGetLastRemoteId({dynamic hint}) {
     return Future(() => mainGetLocalOption(key: 'last_remote_id'));
-  }
-
-  Future<void> mainGetSoftwareUpdateUrl({dynamic hint}) {
-    throw UnimplementedError("mainGetSoftwareUpdateUrl");
   }
 
   Future<String> mainGetHomeDir({dynamic hint}) {
@@ -1606,10 +1601,6 @@ class RustdeskImpl {
 
   bool mainGotoInstall({dynamic hint}) {
     throw UnimplementedError("mainGotoInstall");
-  }
-
-  String mainGetNewVersion({dynamic hint}) {
-    throw UnimplementedError("mainGetNewVersion");
   }
 
   bool mainUpdateMe({dynamic hint}) {

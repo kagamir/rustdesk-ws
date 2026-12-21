@@ -53,7 +53,7 @@ cd target/wss-server
 cargo build --locked --release --bin hbbs --bin hbbr
 ```
 
-脚本检出 [rustdesk-server 691a45e](https://github.com/rustdesk/rustdesk-server/tree/691a45e851f68fd7144d5936990a7f7eab9278b4) 及其指定的子模块，应用 [hbbs.patch](hbbs.patch) 并加入 [ws_registration.rs](ws_registration.rs)。原版 hbbs 会对 WebSocket 设备注册返回 `NOT_SUPPORT`。hbbr 直接复用该版本的 WebSocket 中继。脚本不会覆盖现有目录，重复构建用同一份源码运行 Cargo，重新准备可传入新的目标目录。
+脚本检出 [rustdesk-server 691a45e](https://github.com/rustdesk/rustdesk-server/tree/691a45e851f68fd7144d5936990a7f7eab9278b4) 及其指定的子模块，应用[自建服务器限制](self-hosted.patch)和 [hbbs.patch](hbbs.patch) 并加入 [ws_registration.rs](ws_registration.rs)。原版 hbbs 会对 WebSocket 设备注册返回 `NOT_SUPPORT`。hbbr 直接复用该版本的 WebSocket 中继。脚本不会覆盖现有目录，重复构建用同一份源码运行 Cargo，重新准备可传入新的目标目录。
 
 ## 启动
 
@@ -94,7 +94,7 @@ caddy run --config wss/Caddyfile
 
 ## 两端客户端
 
-按仓库原有 [客户端构建说明](../README.md#raw-steps-to-build) 构建本分支，初始化 `libs/hbb_common` 子模块后执行 `bash wss/prepare-client.sh`。此脚本对客户端子模块应用 [WebSocket 连接补丁](hbb_common.patch)，可以重复执行，发布工作流已包含这一步。桌面和移动原生客户端在「设置 → 网络」中使用以下配置。
+按仓库原有 [客户端构建说明](../README.md#raw-steps-to-build) 构建本分支，初始化 `libs/hbb_common` 子模块后执行 `bash wss/prepare-client.sh`。此脚本对客户端子模块应用[自建服务器限制](self-hosted.patch)和 [WebSocket 连接补丁](hbb_common.patch)，可以重复执行，发布工作流已包含这一步。桌面和移动原生客户端在「设置 → 网络」中使用以下配置。
 
 | 选项 | 值 |
 | --- | --- |
@@ -113,7 +113,11 @@ caddy run --config wss/Caddyfile
 
 ### 网络范围
 
-开启 WebSocket 并配置自建 ID 服务器后，按 ID 连接使用 WSS 中继。客户端不再向官方服务器检查更新，拒绝官方域名的 ID、中继和 API 地址，也不允许通过 `@public` 切回官方服务。这里构建的 hbbs 也关闭了上游版本检查。主动点击帮助链接仍会打开外部浏览器。关闭 WebSocket 后沿用原生连接方式。第三方 Web 客户端不在此改动范围内。
+本项目的原生客户端和服务端只使用自建服务。无论 WebSocket 是否开启，未配置 ID 服务器时都不会注册，也不会读取历史缓存或服务器下发的地址作为备用 ID 服务器。客户端拒绝 `@public`、`rustdesk.com` 及其子域名。这项检查也适用于手填的 ID、中继、API 和代理地址，以及 HTTP 重定向。hbbs 会在解析服务器地址前执行相同检查。
+
+客户端和 hbbs 不再检查或下载上游更新。升级时请从[本项目发布页](https://github.com/kagamir/rustdesk-ws/releases)手动下载安装包。
+
+开启 WebSocket 后，按 ID 连接使用 WSS 中继。关闭后使用原生协议，未填写 API 地址时仍可根据自建 ID 服务器推导自建 API 地址。域名检查无法判断任意 IP、DNS 别名或第三方代理最终转发到哪台服务器。仓库外的 Web 会话引擎不受本项目控制。
 
 局域网发现与被控端的直接 IP 访问默认关闭。需要局域网发现时，在安全设置中取消「拒绝局域网发现」。开启「强制流量中继」后，控制端和被控端都禁止 IP 或域名直连、局域网发现、网络唤醒、TCP 和 UDP 打洞、IPv6 P2P 及 WebRTC。中继失败会返回连接错误，不会回退直连。开启后已有的直连会话会在下一次状态检查时断开，需要重新连接。设备注册和在线查询继续通过 ID 服务器，显式配置的自建 HTTP API 仍独立访问。
 
@@ -129,6 +133,14 @@ openssl x509 -in server.crt -noout -fingerprint -sha256
 
 Caddy 终止 TLS。RustDesk 自身的会话加密、身份校验、桌面编码、键鼠和文件传输协议保持原样。网络观察者仍可看到目标地址、流量大小与时间分布。
 
+### Linux
+
+遇到 Wayland 登录界面无法控制或屏幕采集不可用时，请在被控机上选择 X11 会话。登录界面和用户桌面的显示协议可能不同，需分别检查。
+
+### macOS
+
+在被控机的「系统设置 → 隐私与安全性」中为客户端开启屏幕录制、辅助功能和输入监控权限。系统提示重新打开应用时，退出后重新启动客户端。
+
 ## 本地验证
 
 在仓库根目录运行，需 Linux、Caddy 2、OpenSSL、curl 和 Python 3。测试使用独立临时目录、临时 CA 和本机端口 31115–31119、34443–34444，不安装系统根证书。调试版可将二进制目录作为脚本参数传入。
@@ -143,9 +155,9 @@ cargo test --locked -p base --lib
 
 测试通过原生 Rust 传输层连接真实的 Caddy、hbbs 和 hbbr，覆盖可信和自签名证书、指纹错误和清空、注册冲突、重连、心跳和过期、在线查询、签名验证、中继重试及加密数据往返。测试未启动图形界面。
 
-已配置 Linux 客户端编译依赖时，可以单独验证官方 API、更新检查和已建立的直连。以下用例会改动进程内的配置，需分开执行。
+已配置 Linux 客户端编译依赖时，可以通过本地代理验证两种传输模式的服务器限制、官方域名重定向和已建立的直连。以下用例会改动进程内的配置，需分开执行。
 
 ```sh
-cargo test --locked --lib --features linux-pkg-config -- --ignored --exact common::tests::private_wss_never_dials_the_public_api_or_updater
+cargo test --locked --lib --features linux-pkg-config -- --ignored --exact common::tests::no_transport_dials_the_official_services
 cargo test --locked --lib --features linux-pkg-config -- --ignored --exact port_forward::login_tests::relay_policy_cuts_off_direct_forwarding_and_blocks_new_dials
 ```

@@ -47,7 +47,7 @@ use hbb_common::{
     bail,
     config::{
         self, use_ws, Config, LocalConfig, PeerConfig, PeerInfoSerde, Resolution,
-        CONNECT_TIMEOUT, READ_TIMEOUT, RELAY_PORT, RENDEZVOUS_PORT, RENDEZVOUS_SERVERS,
+        CONNECT_TIMEOUT, READ_TIMEOUT, RELAY_PORT, RENDEZVOUS_PORT,
     },
     futures::future::{select_ok, BoxFuture, FutureExt},
     get_version_number, log,
@@ -131,7 +131,7 @@ pub const SCRAP_OTHER_VERSION_OR_X11_REQUIRED: &str =
 pub const SCRAP_XDP_PORTAL_UNAVAILABLE: &str =
     "xdp-portal-unavailable";
 pub const SCRAP_X11_REQUIRED: &str = "x11 expected";
-pub const SCRAP_X11_REF_URL: &str = "https://rustdesk.com/docs/en/manual/linux/#x11-required";
+pub const SCRAP_X11_REF_URL: &str = config::LINK_DOCS_X11_REQUIRED;
 
 #[cfg(not(target_os = "linux"))]
 pub const AUDIO_BUFFER_MS: usize = 3000;
@@ -176,7 +176,6 @@ lazy_static::lazy_static! {
     static ref CLIPBOARD_STATE: Arc<Mutex<ClipboardState>> = Arc::new(Mutex::new(ClipboardState::new()));
 }
 
-const PUBLIC_SERVER: &str = "public";
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub fn get_key_state(key: enigo::Key) -> bool {
@@ -371,7 +370,7 @@ fn tcp_punch_allowed() -> bool {
             || crate::get_webrtc_enabled())
 }
 
-fn direct_target(peer: &str, relay_only: bool, private_wss: bool) -> ResultType<Option<String>> {
+fn direct_target(peer: &str, relay_only: bool) -> ResultType<Option<String>> {
     // Reject even compressed IPv6 literals the legacy direct-IP parser misses.
     if relay_only
         && (crate::common::is_direct_ip_access(peer)
@@ -387,8 +386,8 @@ fn direct_target(peer: &str, relay_only: bool, private_wss: bool) -> ResultType<
     } else {
         return Ok(None);
     };
-    if private_wss && crate::is_public(&target) {
-        bail!("Public RustDesk servers are disabled for private WSS");
+    if !config::is_self_hosted_server(&target) {
+        bail!("Official RustDesk services are disabled");
     }
     Ok(Some(target))
 }
@@ -397,16 +396,16 @@ fn direct_target(peer: &str, relay_only: bool, private_wss: bool) -> ResultType<
 #[test]
 fn relay_policy_refuses_manual_connections_but_accepts_device_ids() {
     for peer in ["127.0.0.1", "[::1]:21118", "pc.example.com:8443"] {
-        assert!(direct_target(peer, true, false).is_err());
+        assert!(direct_target(peer, true).is_err());
     }
     assert_eq!(
-        direct_target("127.0.0.1:9000", false, false)
+        direct_target("127.0.0.1:9000", false)
             .unwrap()
             .as_deref(),
         Some("127.0.0.1:9000")
     );
-    assert!(direct_target("123456789", true, true).unwrap().is_none());
-    assert!(direct_target("api.rustdesk.com:443", false, true).is_err());
+    assert!(direct_target("123456789", true).unwrap().is_none());
+    assert!(direct_target("api.rustdesk.com:443", false).is_err());
 }
 
 impl Client {
@@ -481,7 +480,7 @@ impl Client {
         if config::is_incoming_only() && !is_switch_sides_back(conn_type, &interface).await {
             bail!("Incoming only mode");
         }
-        if let Some(target) = direct_target(peer, base::wss::force_relay(), base::wss::enabled())? {
+        if let Some(target) = direct_target(peer, base::wss::force_relay())? {
             return Ok((
                 (
                     connect_tcp_local(target, None, CONNECT_TIMEOUT).await?,
@@ -504,24 +503,11 @@ impl Client {
         let (rendezvous_server, servers, contained) = if other_server.is_empty() {
             crate::get_rendezvous_server(1_000).await
         } else {
-            if base::wss::enabled()
-                && (other_server == PUBLIC_SERVER || crate::is_public(other_server))
-            {
-                bail!("Public RustDesk servers are disabled for private WSS");
-            }
-            if other_server == PUBLIC_SERVER {
-                (
-                    check_port(RENDEZVOUS_SERVERS[0], RENDEZVOUS_PORT),
-                    RENDEZVOUS_SERVERS[1..]
-                        .iter()
-                        .map(|x| x.to_string())
-                        .collect(),
-                    true,
-                )
-            } else {
-                (check_port(other_server, RENDEZVOUS_PORT), Vec::new(), true)
-            }
+            (check_port(other_server, RENDEZVOUS_PORT), Vec::new(), true)
         };
+        if !config::is_self_hosted_server(&rendezvous_server) {
+            bail!("Configure a self-hosted ID server");
+        }
 
         // Same relay gate as the v6 socket below: under any forced relay the v6 punch cannot
         // be used, so probing v6 reachability is wasted work on every such connection.
@@ -2970,9 +2956,7 @@ impl LoginConfigHandler {
             let mut server_key = v.next().unwrap_or_default().split('?');
             let server = server_key.next().unwrap_or_default();
             let args = server_key.next().unwrap_or_default();
-            let key = if server == PUBLIC_SERVER {
-                config::RS_PUB_KEY.to_owned()
-            } else {
+            let key = {
                 let mut args_map: HashMap<String, &str> = HashMap::new();
                 for arg in args.split('&') {
                     if let Some(kv) = arg.find('=') {
@@ -3433,23 +3417,11 @@ impl LoginConfigHandler {
             msg.image_quality = q.into();
         } else if q == "custom" {
             let config = self.load_config();
-            let allow_more = !crate::using_public_server() || self.direct == Some(true);
-            let quality = if config.custom_image_quality.is_empty() {
-                50
-            } else {
-                let mut quality = config.custom_image_quality[0];
-                if !allow_more && quality > 100 {
-                    quality = 50;
-                }
-                quality
-            };
+            let quality = config.custom_image_quality.first().copied().unwrap_or(50);
             msg.custom_image_quality = quality << 8;
             #[cfg(feature = "flutter")]
             if let Some(custom_fps) = self.options.get("custom-fps") {
-                let mut custom_fps = custom_fps.parse().unwrap_or(30);
-                if !allow_more && custom_fps > 30 {
-                    custom_fps = 30;
-                }
+                let custom_fps = custom_fps.parse().unwrap_or(30);
                 msg.custom_fps = custom_fps;
                 *self.custom_fps.lock().unwrap() = Some(custom_fps as _);
             }
@@ -3749,12 +3721,10 @@ impl LoginConfigHandler {
                 log::debug!("remove password of {}", self.id);
             }
         }
-        if let Some((_, b, c)) = self.other_server.as_ref() {
-            if b != PUBLIC_SERVER {
-                config
-                    .options
-                    .insert("other-server-key".to_owned(), c.clone());
-            }
+        if let Some((_, _, key)) = self.other_server.as_ref() {
+            config
+                .options
+                .insert("other-server-key".to_owned(), key.clone());
         }
         // peer_relay only — see `initialize`: neither the proxy nor the WebSocket transport is a
         // fact about this peer, and writing one here makes it permanent.
@@ -4571,7 +4541,7 @@ lazy_static::lazy_static! {
             msgtype: "error",
             title: "Login Error",
             text: "Login screen using Wayland is not supported",
-            link: "https://rustdesk.com/docs/en/manual/linux/#login-screen",
+            link: config::LINK_DOCS_X11_REQUIRED,
             try_again: true,
         }), (LOGIN_MSG_NO_PASSWORD_ACCESS, LoginErrorMsgBox{
             msgtype: "wait-remote-accept-nook",

@@ -1,0 +1,163 @@
+diff --git a/src/config.rs b/src/config.rs
+index 3a84920..bb9712f 100644
+--- a/src/config.rs
++++ b/src/config.rs
+@@ -115,3 +115,32 @@ const CHARS: &[char] = &[
+
+-pub const RENDEZVOUS_SERVERS: &[&str] = &["rs-ny.rustdesk.com"];
++/// Reject the upstream service namespace before DNS, including URLs with
++/// credentials, explicit ports, escaped host names and absolute DNS names.
++pub fn is_official_server(target: &str) -> bool {
++    let target = target.trim();
++    // Parse HTTP(S) exactly as the HTTP client does, including backslashes
++    // and missing slashes. Use HTTP normalization for bare hosts and proxies.
++    let parsed = url::Url::parse(target)
++        .ok()
++        .filter(|url| matches!(url.scheme(), "http" | "https" | "ws" | "wss"));
++    let Some(url) = parsed.or_else(|| {
++        let authority = target.split_once("://")
++            .filter(|(scheme, _)| !scheme.contains(['/', '?', '#', '@']))
++            .map_or(target, |(_, rest)| rest);
++        url::Url::parse(&format!("http://{authority}")).ok()
++    }) else {
++        return false;
++    };
++    let host = url.host_str().unwrap_or_default().trim_end_matches('.');
++    host == "rustdesk.com" || host.ends_with(".rustdesk.com")
++}
++
++pub fn is_self_hosted_server(target: &str) -> bool {
++    let target = target.trim();
++    !target.is_empty()
++        && (!target.starts_with(':') || target.starts_with("::"))
++        && !target.contains(['/', '\\', '@', '?', '#', ','])
++        && !target.split(':').next().unwrap_or_default().trim_end_matches('.').eq_ignore_ascii_case("public")
++        && !is_official_server(target)
++}
++
+ pub const RS_PUB_KEY: &str = "OeVuKk5nlHiXp+APNn0Y3pC1Iwpwn44JGqrQCsWqmBw=";
+@@ -1071,22 +1100,9 @@ impl Config {
+     pub fn get_rendezvous_server() -> String {
+-        let mut rendezvous_server = EXE_RENDEZVOUS_SERVER.read().unwrap().clone();
+-        if rendezvous_server.is_empty() {
+-            rendezvous_server = Self::get_option("custom-rendezvous-server");
+-        }
+-        if rendezvous_server.is_empty() {
+-            rendezvous_server = PROD_RENDEZVOUS_SERVER.read().unwrap().clone();
+-        }
+-        if rendezvous_server.is_empty() {
+-            rendezvous_server = CONFIG2.read().unwrap().rendezvous_server.clone();
+-        }
+-        if rendezvous_server.is_empty() {
+-            rendezvous_server = Self::get_rendezvous_servers()
+-                .drain(..)
+-                .next()
+-                .unwrap_or_default();
+-        }
+-        if !rendezvous_server.contains(':') {
+-            rendezvous_server = format!("{rendezvous_server}:{RENDEZVOUS_PORT}");
++        let Some(mut server) = Self::get_rendezvous_servers().into_iter().next() else {
++            return String::new();
++        };
++        if !server.contains(':') {
++            server = format!("{server}:{RENDEZVOUS_PORT}");
+         }
+-        rendezvous_server
++        server
+     }
+@@ -1094,26 +1110,16 @@ impl Config {
+     pub fn get_rendezvous_servers() -> Vec<String> {
+-        let s = EXE_RENDEZVOUS_SERVER.read().unwrap().clone();
+-        if !s.is_empty() {
+-            return vec![s];
+-        }
+-        let s = Self::get_option("custom-rendezvous-server");
+-        if !s.is_empty() {
+-            return vec![s];
+-        }
+-        let s = PROD_RENDEZVOUS_SERVER.read().unwrap().clone();
+-        if !s.is_empty() {
+-            return vec![s];
+-        }
+-        let serial_obsolute = CONFIG2.read().unwrap().serial > SERIAL;
+-        if serial_obsolute {
+-            let ss: Vec<String> = Self::get_option("rendezvous-servers")
+-                .split(',')
+-                .filter(|x| x.contains('.'))
+-                .map(|x| x.to_owned())
+-                .collect();
+-            if !ss.is_empty() {
+-                return ss;
+-            }
++        // Never fall back to cached or server-advertised addresses. An empty
++        // or rejected explicit setting leaves registration offline.
++        let mut server = EXE_RENDEZVOUS_SERVER.read().unwrap().clone();
++        if server.is_empty() {
++            server = Self::get_option("custom-rendezvous-server");
++        }
++        if server.is_empty() {
++            server = PROD_RENDEZVOUS_SERVER.read().unwrap().clone();
++        }
++        if is_self_hosted_server(&server) {
++            vec![server.trim().to_owned()]
++        } else {
++            Vec::new()
+         }
+-        return RENDEZVOUS_SERVERS.iter().map(|x| x.to_string()).collect();
+     }
+diff --git a/src/lib.rs b/src/lib.rs
+index 5039545..76c1b9d 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -7,3 +7,2 @@ pub use protobuf;
+ pub use protos::rendezvous as rendezvous_proto;
+-use serde_derive::{Deserialize, Serialize};
+ use std::{
+@@ -486,47 +485,2 @@ pub fn init_log(_is_async: bool, _name: &str) -> Option<flexi_logger::LoggerHand
+
+-#[derive(Debug, Default, Deserialize, Serialize)]
+-pub struct VersionCheckRequest {
+-    #[serde(default)]
+-    pub os: String,
+-    #[serde(default)]
+-    pub os_version: String,
+-    #[serde(default)]
+-    pub arch: String,
+-    #[serde(default)]
+-    pub device_id: Vec<u8>,
+-    #[serde(default)]
+-    pub typ: String,
+-}
+-
+-#[derive(Debug, Default, Deserialize, Serialize)]
+-pub struct VersionCheckResponse {
+-    #[serde(default)]
+-    pub url: String,
+-}
+-
+-pub const VER_TYPE_RUSTDESK_CLIENT: &str = "rustdesk-client";
+-pub const VER_TYPE_RUSTDESK_SERVER: &str = "rustdesk-server";
+-
+-pub fn version_check_request(typ: String) -> (VersionCheckRequest, String) {
+-    const URL: &str = "https://api.rustdesk.com/version/latest";
+-
+-    use sysinfo::System;
+-    let system = System::new();
+-    let os = system.distribution_id();
+-    let os_version = system.os_version().unwrap_or_default();
+-    let arch = std::env::consts::ARCH.to_string();
+-    #[allow(deprecated)]
+-    let device_id = fingerprint::get_fingerprint(None, None);
+-    (
+-        VersionCheckRequest {
+-            os,
+-            os_version,
+-            arch,
+-            device_id,
+-            typ,
+-        },
+-        URL.to_string(),
+-    )
+-}
+-
+ pub fn time_based_rand() -> u32 {

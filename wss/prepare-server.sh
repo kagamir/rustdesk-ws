@@ -16,6 +16,7 @@ git -C "$work" remote add origin https://github.com/rustdesk/rustdesk-server.git
 git -C "$work" fetch --depth=1 origin "$rev"
 git -C "$work" checkout -q --detach "$rev"
 git -C "$work" submodule update --init --depth=1 libs/hbb_common
+git -C "$work/libs/hbb_common" apply "$here/self-hosted.patch"
 git -C "$work" apply --check "$here/hbbs.patch"
 git -C "$work" apply "$here/hbbs.patch"
 mkdir -p "$work/src/rendezvous_server"

@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:math';
 
+import 'package:flutter_hbb/utils/service_policy.dart';
 import 'package:back_button_interceptor/back_button_interceptor.dart';
 import 'package:desktop_multi_window/desktop_multi_window.dart';
 import 'package:flutter/foundation.dart';
@@ -1158,7 +1158,8 @@ Widget createDialogContent(String text) {
         ..onTap = () {
           String linkText = match.group(0) ?? '';
           linkText = linkText.replaceAll(RegExp(r'[.,;!?]+$'), '');
-          launchUrl(Uri.parse(linkText));
+          final uri = Uri.tryParse(linkText);
+          if (uri != null && allowsServiceUrl(uri)) launchUrl(uri);
         },
     ));
     start = match.end;
@@ -1245,9 +1246,8 @@ void msgBox(SessionID sessionId, String type, String title, String text,
   }
 
   jumplink() {
-    if (link.startsWith('http')) {
-      launchUrl(Uri.parse(link));
-    }
+    final uri = Uri.tryParse(link);
+    if (uri != null && allowsServiceUrl(uri)) launchUrl(uri);
   }
 
   if (type != "connecting" && type != "success" && !type.contains("nook")) {
@@ -3696,12 +3696,14 @@ Future<bool> setServerConfig(
       return false;
     }
   }
-  // api
-  if (config.apiServer.isNotEmpty && errMsgs != null) {
-    if (!config.apiServer.startsWith('http://') &&
-        !config.apiServer.startsWith('https://')) {
-      errMsgs[2].value =
-          '${translate("API Server")}: ${translate("invalid_http")}';
+  // Validate imports as well as edits in the server dialog.
+  if (config.apiServer.isNotEmpty) {
+    final uri = Uri.tryParse(config.apiServer);
+    if (uri == null || !allowsServiceUrl(uri)) {
+      if (errMsgs != null) {
+        errMsgs[2].value =
+            '${translate("API Server")}: ${translate("invalid_http")}';
+      }
       return false;
     }
   }
@@ -3814,22 +3816,12 @@ Widget loadPowered(BuildContext context) {
   if (bind.mainGetBuildinOption(key: "hide-powered-by-me") == 'Y') {
     return SizedBox.shrink();
   }
-  return MouseRegion(
-    cursor: SystemMouseCursors.click,
-    child: GestureDetector(
-      onTap: () {
-        launchUrl(Uri.parse('https://rustdesk.com'));
-      },
-      child: Opacity(
-          opacity: 0.5,
-          child: Text(
-            translate("powered_by_me"),
-            overflow: TextOverflow.clip,
-            style: Theme.of(context)
-                .textTheme
-                .bodySmall
-                ?.copyWith(fontSize: 9, decoration: TextDecoration.underline),
-          )),
+  return Opacity(
+    opacity: 0.5,
+    child: Text(
+      translate("powered_by_me"),
+      overflow: TextOverflow.clip,
+      style: Theme.of(context).textTheme.bodySmall?.copyWith(fontSize: 9),
     ),
   ).marginOnly(top: 6);
 }
@@ -4341,7 +4333,15 @@ Widget? buildAvatarWidget({
       } catch (_) {}
     }
   } else if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
-    imageProvider = NetworkImage(trimmed);
+    final uri = Uri.tryParse(trimmed);
+    if (uri == null || !allowsServiceUrl(uri)) return fallback;
+    return _RemoteAvatar(
+      key: ValueKey(trimmed),
+      url: uri,
+      size: size,
+      radius: borderRadius ?? size / 2,
+      fallback: fallback,
+    );
   }
 
   if (imageProvider == null) return fallback;
@@ -4357,4 +4357,48 @@ Widget? buildAvatarWidget({
       errorBuilder: (_, __, ___) => fallback ?? SizedBox.shrink(),
     ),
   );
+}
+
+class _RemoteAvatar extends StatefulWidget {
+  const _RemoteAvatar({
+    required super.key,
+    required this.url,
+    required this.size,
+    required this.radius,
+    required this.fallback,
+  });
+
+  final Uri url;
+  final double size;
+  final double radius;
+  final Widget? fallback;
+
+  @override
+  State<_RemoteAvatar> createState() => _RemoteAvatarState();
+}
+
+class _RemoteAvatarState extends State<_RemoteAvatar> {
+  late final _response = getAvatar(widget.url);
+
+  @override
+  Widget build(BuildContext context) {
+    final fallback = widget.fallback ?? const SizedBox.shrink();
+    return FutureBuilder(
+      future: _response,
+      builder: (_, snapshot) {
+        final response = snapshot.data;
+        if (response == null || response.statusCode != 200) return fallback;
+        return ClipRRect(
+          borderRadius: BorderRadius.circular(widget.radius),
+          child: Image.memory(
+            response.bodyBytes,
+            width: widget.size,
+            height: widget.size,
+            fit: BoxFit.cover,
+            errorBuilder: (_, __, ___) => fallback,
+          ),
+        );
+      },
+    );
+  }
 }

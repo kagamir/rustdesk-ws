@@ -204,6 +204,15 @@ pub fn translate(name: String) -> String {
     translate_locale(name, &locale)
 }
 
+// Existing translations include a separate paragraph for the discontinued
+// public shortcut. Keep the localized self-hosted examples and relay syntax.
+fn self_hosted_id_tip(tip: &str) -> String {
+    tip.lines()
+        .filter(|line| !line.to_ascii_lowercase().contains("@public"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 pub fn translate_locale(name: String, locale: &str) -> String {
     let lang = resolve_lang(
         &hbb_common::config::LocalConfig::get_option("lang"),
@@ -270,7 +279,10 @@ pub fn translate_locale(name: String, locale: &str) -> String {
     };
     let (name, placeholder_value) = extract_placeholder(&name);
     let replace = |s: &&str| {
-        let mut s = s.to_string();
+        let mut s = match name.as_str() {
+            "id_input_tip" | "web_id_input_tip" => self_hosted_id_tip(s),
+            _ => s.to_string(),
+        };
         if let Some(value) = placeholder_value.as_ref() {
             s = s.replace("{}", &value);
         }
@@ -485,17 +497,18 @@ mod test {
     fn test_id_input_tips_show_the_syntax_the_id_field_accepts() {
         use super::*;
 
-        // The ID field parses `<id>@<server>?key=<key>` and `<id>@public` literally.
+        // Display only the supported self-hosted syntax.
         let query = hbb_common::regex::Regex::new(r"\?(\w+)=").unwrap();
-        for table in [&*ca::T, &*da::T, &*es::T, &*hr::T] {
+        for table in [&*ca::T, &*da::T, &*es::T, &*hr::T, &*nl::T, &*cn::T, &*en::T] {
             for key in ["id_input_tip", "web_id_input_tip"] {
                 let value = table[key];
                 if value.is_empty() {
                     continue;
                 }
+                let value = self_hosted_id_tip(value);
                 assert!(value.contains("?key="), "{key:?} => {value:?}");
-                assert!(value.contains("<id>@public"), "{key:?} => {value:?}");
-                for found in query.captures_iter(value) {
+                assert!(!value.to_lowercase().contains("@public"));
+                for found in query.captures_iter(&value) {
                     assert_eq!(&found[1], "key", "{key:?} => {value:?}");
                 }
             }

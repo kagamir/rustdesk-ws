@@ -1,6 +1,6 @@
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
-import 'package:flutter_hbb/consts.dart';
+import 'service_policy.dart';
 import 'package:http/http.dart' as http;
 import '../models/platform_model.dart';
 import 'package:flutter_hbb/common.dart';
@@ -17,19 +17,11 @@ class HttpService {
   }) async {
     headers ??= {'Content-Type': 'application/json'};
 
-    // Use Rust HTTP implementation for non-web platforms for consistency.
-    var useFlutterHttp = (isWeb || kIsWeb);
-    if (!useFlutterHttp) {
-      final enableFlutterHttpOnRust =
-          mainGetLocalBoolOptionSync(kOptionEnableFlutterHttpOnRust);
-      // Private WSS uses the native endpoint and redirect policy for all API calls.
-      useFlutterHttp = !enableFlutterHttpOnRust &&
-          !await bind.mainGetProxyStatus() &&
-          !(mainGetBoolOptionSync(kOptionAllowWebSocket) &&
-              !await bind.mainIsUsingPublicServer());
+    if (!allowsServiceUrl(url)) {
+      throw http.ClientException('Service URL blocked');
     }
-
-    if (useFlutterHttp) {
+    // All native requests use the same redirect and proxy policy.
+    if (isWeb || kIsWeb) {
       return await _pollFlutterHttp(url, method, headers: headers, body: body);
     }
 
@@ -58,38 +50,16 @@ class HttpService {
     Map<String, String>? headers,
     dynamic body,
   }) async {
-    final client = http.Client();
-    try {
-      var response = http.Response('', 400);
-
-      switch (method) {
-        case HttpMethod.get:
-          response =
-              await client.get(url, headers: headers).timeout(_requestTimeout);
-          break;
-        case HttpMethod.post:
-          response = await client
-              .post(url, headers: headers, body: body)
-              .timeout(_requestTimeout);
-          break;
-        case HttpMethod.put:
-          response = await client
-              .put(url, headers: headers, body: body)
-              .timeout(_requestTimeout);
-          break;
-        case HttpMethod.delete:
-          response = await client
-              .delete(url, headers: headers, body: body)
-              .timeout(_requestTimeout);
-          break;
-        default:
-          throw Exception('Unsupported HTTP method');
-      }
-
-      return response;
-    } finally {
-      client.close();
+    final request = http.Request(method.name.toUpperCase(), url);
+    if (headers != null) request.headers.addAll(headers);
+    if (body is String) {
+      request.body = body;
+    } else if (body is List<int>) {
+      request.bodyBytes = body;
+    } else if (body is Map) {
+      request.bodyFields = body.cast<String, String>();
     }
+    return sendWithoutRedirects(request).timeout(_requestTimeout);
   }
 
   Future<String> _pollForResponse(String url) async {

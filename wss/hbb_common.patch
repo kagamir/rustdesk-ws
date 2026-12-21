@@ -1,8 +1,17 @@
 diff --git a/src/config.rs b/src/config.rs
-index 3a84920..07ad949 100644
+index 4c7e659..b6db573 100644
 --- a/src/config.rs
 +++ b/src/config.rs
-@@ -2973,5 +2973,7 @@ pub fn is_disable_installation() -> bool {
+@@ -97,6 +97,6 @@ lazy_static::lazy_static! {
+ }
+
+-pub const LINK_DOCS_HOME: &str = "https://rustdesk.com/docs/en/";
+-pub const LINK_DOCS_X11_REQUIRED: &str = "https://rustdesk.com/docs/en/manual/linux/#x11-required";
++pub const LINK_DOCS_HOME: &str = "https://github.com/kagamir/rustdesk-ws/blob/master/wss/README.md";
++pub const LINK_DOCS_X11_REQUIRED: &str = "https://github.com/kagamir/rustdesk-ws/blob/master/wss/README.md#linux";
+
+ lazy_static::lazy_static! {
+@@ -2978,5 +2978,7 @@ pub fn is_disable_installation() -> bool {
  // sciter: Does not have the function, but it should be kept the same.
  pub fn option2bool(option: &str, value: &str) -> bool {
 -    if option.starts_with("enable-") {
@@ -11,8 +20,80 @@ index 3a84920..07ad949 100644
 +    } else if option.starts_with("enable-") {
          value != "N"
      } else if option.starts_with("allow-")
+diff --git a/src/proxy.rs b/src/proxy.rs
+index a31ea6f..0da2278 100644
+--- a/src/proxy.rs
++++ b/src/proxy.rs
+@@ -339,4 +339,7 @@ impl Proxy {
+
+     pub fn from_conf(conf: &Socks5Server, ms_timeout: Option<u64>) -> Result<Self, ProxyError> {
++        if crate::config::is_official_server(&conf.proxy) {
++            return Err(ProxyError::TargetParseError("Official proxy disabled".into()));
++        }
+         let mut proxy;
+         match ms_timeout {
+diff --git a/src/socket_client.rs b/src/socket_client.rs
+index 096a2e5..da87580 100644
+--- a/src/socket_client.rs
++++ b/src/socket_client.rs
+@@ -78,4 +78,7 @@ pub fn split_host_port<T: std::string::ToString>(host: T) -> Option<(String, i32
+
+ pub fn test_if_valid_server(host: &str, test_with_proxy: bool) -> String {
++    if !crate::config::is_self_hosted_server(host) {
++        return "Configure a self-hosted server".into();
++    }
+     let host = check_port(host, 0);
+     use std::net::ToSocketAddrs;
+@@ -156,4 +159,5 @@ pub async fn connect_tcp_local<
+     ms_timeout: u64,
+ ) -> ResultType<Stream> {
++    anyhow::ensure!(!crate::config::is_official_server(&target.to_string()), "Official server disabled");
+     if let Some(conf) = Config::get_socks() {
+         return Ok(Stream::Tcp(
+@@ -208,4 +212,5 @@ pub fn ipv4_to_ipv6(addr: String, ipv4: bool) -> String {
+ /// falls back to, and what the controller's NAT test takes as is to spare itself the proof.
+ async fn resolve_target(target: &str) -> ResultType<SocketAddr> {
++    anyhow::ensure!(crate::config::is_self_hosted_server(target), "Expected a self-hosted server");
+     tokio::net::lookup_host(target)
+         .await?
+@@ -218,4 +223,5 @@ async fn resolve_target(target: &str) -> ResultType<SocketAddr> {
+ /// would not do. For the rendezvous registration and the punch reply, which live on what it picks.
+ async fn test_target(target: &str) -> ResultType<SocketAddr> {
++    anyhow::ensure!(crate::config::is_self_hosted_server(target), "Expected a self-hosted server");
+     if let Ok(Ok(s)) = super::timeout(1000, tokio::net::TcpStream::connect(target)).await {
+         if let Ok(addr) = s.peer_addr() {
+@@ -252,4 +258,5 @@ pub async fn new_udp_for(
+     ms_timeout: u64,
+ ) -> ResultType<(FramedSocket, TargetAddr<'static>)> {
++    anyhow::ensure!(crate::config::is_self_hosted_server(target), "Expected a self-hosted server");
+     let (ipv4, target) = if NetworkType::Direct == Config::get_network_type() {
+         let addr = test_target(target).await?;
+@@ -268,4 +275,5 @@ async fn new_udp<T: ToSocketAddrs>(local: T, ms_timeout: u64) -> ResultType<Fram
+         None => Ok(FramedSocket::new(local).await?),
+         Some(conf) => {
++            anyhow::ensure!(!crate::config::is_official_server(&conf.proxy), "Official proxy disabled");
+             let socket = FramedSocket::new_proxy(
+                 conf.proxy.as_str(),
+@@ -318,5 +326,5 @@ mod tests {
+             "rustdesk.com"
+         );
+-        if ("rustdesk.com:80")
++        if ("localhost:80")
+             .to_socket_addrs()
+             .unwrap()
+diff --git a/src/webrtc.rs b/src/webrtc.rs
+index f33f914..10ffb80 100644
+--- a/src/webrtc.rs
++++ b/src/webrtc.rs
+@@ -412,5 +412,5 @@ impl WebRTCStream {
+             None => Self::split_host_port(u.path())?,
+         };
+-        if host.is_empty() {
++        if !config::is_self_hosted_server(&host) {
+             return None;
+         }
 diff --git a/src/websocket.rs b/src/websocket.rs
-index 02f0b12..91cf767 100644
+index 02f0b12..fd7d0fe 100644
 --- a/src/websocket.rs
 +++ b/src/websocket.rs
 @@ -137,4 +137,5 @@ impl WsFramedStream {
@@ -21,13 +102,14 @@ index 02f0b12..91cf767 100644
 +            None,
          )
          .await
-@@ -151,4 +152,5 @@ impl WsFramedStream {
+@@ -151,11 +152,16 @@ impl WsFramedStream {
          danger_accept_invalid_cert: Option<bool>,
          original_danger_accept_invalid_certs: Option<bool>,
 +        fixed_tls: Option<Arc<tokio_rustls::rustls::ClientConfig>>,
      ) -> ResultType<(WsStream, SocketAddr)> {
++        anyhow::ensure!(!crate::config::is_official_server(url), "Official server disabled");
          let ws_config = None;
-@@ -156,6 +158,9 @@ impl WsFramedStream {
+         let request = url
              .into_client_request()
              .map_err(|e| Error::new(ErrorKind::Other, e))?;
 -        let connector =
@@ -39,7 +121,7 @@ index 02f0b12..91cf767 100644
 +        };
          let result = if let Some(proxy_conf) = proxy_conf {
              let host = request.uri().host().ok_or_else(|| {
-@@ -211,5 +216,7 @@ impl WsFramedStream {
+@@ -211,5 +217,7 @@ impl WsFramedStream {
          match result {
              Ok(stream) => {
 -                upsert_tls_cache(url, tls_type, danger_accept_invalid_cert.unwrap_or(false));
@@ -48,31 +130,31 @@ index 02f0b12..91cf767 100644
 +                }
                  match stream {
                      Either::Left(stream) => {
-@@ -222,4 +229,5 @@ impl WsFramedStream {
+@@ -222,4 +230,5 @@ impl WsFramedStream {
                  }
              }
 +            Err(e) if fixed => Err(e.into()),
              Err(e) => match (tls_type, is_tls_type_cached, danger_accept_invalid_cert) {
                  (TlsType::Rustls, _, None) => {
-@@ -238,4 +246,5 @@ impl WsFramedStream {
+@@ -238,4 +247,5 @@ impl WsFramedStream {
                          Some(true),
                          original_danger_accept_invalid_certs,
 +                        None,
                      )
                      .await
-@@ -256,4 +265,5 @@ impl WsFramedStream {
+@@ -256,4 +266,5 @@ impl WsFramedStream {
                          original_danger_accept_invalid_certs,
                          original_danger_accept_invalid_certs,
 +                        None,
                      )
                      .await
-@@ -274,4 +284,5 @@ impl WsFramedStream {
+@@ -274,4 +285,5 @@ impl WsFramedStream {
                          Some(true),
                          original_danger_accept_invalid_certs,
 +                        None,
                      )
                      .await
-@@ -300,4 +311,34 @@ impl WsFramedStream {
+@@ -300,4 +312,34 @@ impl WsFramedStream {
      }
 
 +    /// Use only the supplied TLS policy, including over a configured proxy.

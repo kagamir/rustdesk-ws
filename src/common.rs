@@ -12,7 +12,6 @@ use base::{config::keys, message_proto::*};
 #[cfg(not(target_os = "ios"))]
 use hbb_common::whoami;
 use hbb_common::{
-    allow_err,
     anyhow::{anyhow, Context},
     async_recursion::async_recursion,
     bail, base64,
@@ -20,7 +19,7 @@ use hbb_common::{
     config::{self, use_ws, Config, LocalConfig, CONNECT_TIMEOUT, READ_TIMEOUT, RENDEZVOUS_PORT},
     futures::future::join_all,
     futures_util::future::poll_fn,
-    get_version_number, log,
+    log,
     protobuf::{Enum, Message as _},
     rendezvous_proto::*,
     socket_client,
@@ -92,7 +91,6 @@ pub mod input {
 }
 
 lazy_static::lazy_static! {
-    pub static ref SOFTWARE_UPDATE_URL: Arc<Mutex<String>> = Default::default();
     pub static ref DEVICE_ID: Arc<Mutex<String>> = Default::default();
     pub static ref DEVICE_NAME: Arc<Mutex<String>> = Default::default();
     static ref PUBLIC_IPV6_ADDR: Arc<Mutex<(Option<SocketAddr>, Option<Instant>)>> = Default::default();
@@ -681,7 +679,10 @@ audio_rechannel!(audio_rechannel_8_6, 8, 6);
 audio_rechannel!(audio_rechannel_8_7, 8, 7);
 
 fn can_probe_nat() -> bool {
-    !config::use_ws() && !base::wss::force_relay() && Config::get_socks().is_none()
+    !config::use_ws()
+        && !base::wss::force_relay()
+        && Config::get_socks().is_none()
+        && !Config::get_rendezvous_server().is_empty()
 }
 
 pub struct CheckTestNatType {
@@ -752,6 +753,9 @@ async fn test_nat_type_() -> ResultType<bool> {
     log::info!("Testing nat ...");
     let start = std::time::Instant::now();
     let server1 = Config::get_rendezvous_server();
+    if server1.is_empty() {
+        return Ok(false);
+    }
     let server2 = crate::increase_port(&server1, -1);
     let mut msg_out = RendezvousMessage::new();
     let serial = Config::get_serial();
@@ -812,8 +816,12 @@ pub async fn get_rendezvous_server(ms_timeout: u64) -> (String, Vec<String>, boo
             a = lic.host;
         }
     }
+    if !config::is_self_hosted_server(&a) {
+        a.clear();
+    }
     let mut b: Vec<String> = b
         .drain(..)
+        .filter(|x| config::is_self_hosted_server(x))
         .map(|x| socket_client::check_port(x, config::RENDEZVOUS_PORT))
         .collect();
     let c = if b.contains(&a) {
@@ -1070,76 +1078,7 @@ pub fn is_modifier(evt: &KeyEvent) -> bool {
     }
 }
 
-pub fn check_software_update() {
-    if base::wss::enabled() || is_custom_client() {
-        return;
-    }
-    let opt = LocalConfig::get_option(keys::OPTION_ENABLE_CHECK_UPDATE);
-    if config::option2bool(keys::OPTION_ENABLE_CHECK_UPDATE, &opt) {
-        std::thread::spawn(move || allow_err!(do_check_software_update()));
-    }
-}
-
-pub(crate) fn release_id_from_update_url(update_url: &str) -> ResultType<String> {
-    let url = url::Url::parse(update_url)?;
-    if url.scheme() != "https" || url.host_str() != Some("github.com") {
-        bail!(
-            "Update URL is not a GitHub HTTPS release URL: {}",
-            update_url
-        );
-    }
-    if url_has_explicit_port(update_url)
-        || url.port().is_some()
-        || !url.username().is_empty()
-        || url.password().is_some()
-    {
-        bail!(
-            "Update URL must not contain credentials or an explicit port: {}",
-            update_url
-        );
-    }
-    if url.query().is_some() || url.fragment().is_some() {
-        bail!(
-            "Update URL must not contain query or fragment: {}",
-            update_url
-        );
-    }
-
-    let Some(segments) = url.path_segments() else {
-        bail!("Update URL has no path: {}", update_url);
-    };
-    let segments = segments.collect::<Vec<_>>();
-    let release_id = match segments.as_slice() {
-        ["rustdesk", "rustdesk", "releases", "tag", release_id] => *release_id,
-        ["rustdesk", "rustdesk", "releases", "tag", release_id, ""] => *release_id,
-        _ => bail!(
-            "Update URL is not a RustDesk release tag URL: {}",
-            update_url
-        ),
-    };
-    if release_id.is_empty()
-        || release_id == "."
-        || release_id == ".."
-        || release_id.contains([' ', '/', '\\', '?', '#'])
-        || release_id.contains('%')
-    {
-        bail!("Update URL has no release id: {}", update_url);
-    }
-    Ok(release_id.to_owned())
-}
-
-pub(crate) fn url_has_explicit_port(raw_url: &str) -> bool {
-    let Some((_, rest)) = raw_url.split_once("://") else {
-        return false;
-    };
-    let authority = rest
-        .split(|c| matches!(c, '/' | '?' | '#'))
-        .next()
-        .unwrap_or_default();
-    let host_port = authority.rsplit('@').next().unwrap_or(authority);
-    host_port.rsplit_once(':').is_some()
-}
-
+#[cfg(target_os = "macos")]
 pub(crate) fn display_version_from_release_id(release_id: &str) -> ResultType<String> {
     let display_version = release_id.strip_prefix('v').unwrap_or(release_id);
     let segments = display_version.split('.').collect::<Vec<_>>();
@@ -1152,92 +1091,10 @@ pub(crate) fn display_version_from_release_id(release_id: &str) -> ResultType<St
     {
         bail!("Release id is not a stable display version: {}", release_id);
     }
-    if get_version_number(display_version) <= 0 {
+    if hbb_common::get_version_number(display_version) <= 0 {
         bail!("Release id has invalid display version: {}", release_id);
     }
     Ok(display_version.to_owned())
-}
-
-fn clear_software_update_url() {
-    let mut update_url = SOFTWARE_UPDATE_URL.lock().unwrap();
-    *update_url = String::new();
-}
-
-fn process_software_update_check_response(bytes: Bytes) -> ResultType<()> {
-    let resp: hbb_common::VersionCheckResponse = serde_json::from_slice(&bytes)?;
-    let response_url = resp.url;
-    let release_id = release_id_from_update_url(&response_url)?;
-    let latest_release_version = display_version_from_release_id(&release_id)?;
-
-    if get_version_number(&latest_release_version) > get_version_number(crate::VERSION) {
-        #[cfg(feature = "flutter")]
-        {
-            let mut m = HashMap::new();
-            m.insert("name", "check_software_update_finish");
-            m.insert("url", &response_url);
-            if let Ok(data) = serde_json::to_string(&m) {
-                let _ = crate::flutter::push_global_event(crate::flutter::APP_TYPE_MAIN, data);
-            }
-        }
-        *SOFTWARE_UPDATE_URL.lock().unwrap() = response_url;
-    } else {
-        clear_software_update_url();
-    }
-    Ok(())
-}
-
-// No need to check `danger_accept_invalid_cert` for now.
-// Because the url is always `https://api.rustdesk.com/version/latest`.
-#[tokio::main(flavor = "current_thread")]
-pub async fn do_check_software_update() -> hbb_common::ResultType<()> {
-    // The service updater and manual checks also enter here independently of the UI.
-    if base::wss::enabled() {
-        clear_software_update_url();
-        return Ok(());
-    }
-    let (request, url) =
-        hbb_common::version_check_request(hbb_common::VER_TYPE_RUSTDESK_CLIENT.to_string());
-    let proxy_conf = Config::get_socks();
-    let tls_url = get_url_for_tls(&url, &proxy_conf);
-    let tls_type = get_cached_tls_type(tls_url);
-    let is_tls_not_cached = tls_type.is_none();
-    let tls_type = tls_type.unwrap_or(TlsType::Rustls);
-    let client = create_http_client_async(tls_type, false);
-    let latest_release_response: ResultType<_> = match client.post(&url).json(&request).send().await
-    {
-        Ok(resp) => Ok((tls_type, resp)),
-        Err(err) => {
-            if is_tls_not_cached && err.is_request() {
-                let tls_type = TlsType::NativeTls;
-                let client = create_http_client_async(tls_type, false);
-                match client.post(&url).json(&request).send().await {
-                    Ok(resp) => Ok((tls_type, resp)),
-                    Err(err) => Err(err.into()),
-                }
-            } else {
-                Err(err.into())
-            }
-        }
-    };
-    let response_bytes = match latest_release_response {
-        Ok((used_tls_type, response)) => {
-            upsert_tls_cache(tls_url, used_tls_type, false);
-            let status = response.status();
-            if !status.is_success() {
-                Err(anyhow!(
-                    "Software update check failed with HTTP status: {status}"
-                ))
-            } else {
-                response.bytes().await.map_err(|err| err.into())
-            }
-        }
-        Err(err) => Err(err),
-    };
-    let result = response_bytes.and_then(process_software_update_check_response);
-    if result.is_err() {
-        clear_software_update_url();
-    }
-    result
 }
 
 #[inline]
@@ -1290,7 +1147,7 @@ pub fn get_api_server(api: String, custom: String) -> String {
         return "".to_owned();
     }
     let mut res = get_api_server_(api, custom);
-    if base::wss::enabled() && is_public(&res) {
+    if is_public(&res) {
         return String::new();
     }
     if res.ends_with('/') {
@@ -1316,7 +1173,7 @@ fn get_api_server_(api: String, custom: String) -> String {
         return api.to_owned();
     }
     let s0 = get_custom_rendezvous_server(custom);
-    if !s0.is_empty() {
+    if config::is_self_hosted_server(&s0) {
         if use_ws() {
             // A self-hosted WSS server need not expose an HTTP API on 21114.
             return String::new();
@@ -1333,19 +1190,12 @@ fn get_api_server_(api: String, custom: String) -> String {
             return format!("http://{}", s);
         }
     }
-    "https://admin.rustdesk.com".to_owned()
+    String::new()
 }
 
 #[inline]
 pub fn is_public(url: &str) -> bool {
-    let parsed = url::Url::parse(url)
-        .ok()
-        .filter(|parsed| parsed.has_host())
-        .or_else(|| url::Url::parse(&format!("http://{url}")).ok());
-    let Some(host) = parsed.as_ref().and_then(url::Url::host_str) else {
-        return false;
-    };
-    base::wss::official_host(host)
+    config::is_official_server(url)
 }
 
 pub fn get_tcp_punch_enabled() -> bool {
@@ -1383,9 +1233,7 @@ pub fn get_local_option(key: &str) -> String {
         || key == keys::OPTION_ENABLE_WEBRTC
     {
         if v.is_empty() {
-            if !is_public(&Config::get_rendezvous_server()) {
-                return "N".to_owned();
-            }
+            return "N".to_owned();
         }
     }
     if key == "lang" && (v == "pt" || v == "br") {
@@ -1489,7 +1337,7 @@ fn api_error_for_log(url: &str, detail: impl std::fmt::Display) -> String {
 
 #[inline]
 fn get_tcp_proxy_addr() -> String {
-    check_port(Config::get_rendezvous_server(), RENDEZVOUS_PORT)
+    Config::get_rendezvous_server()
 }
 
 /// Send an HTTP request via the rendezvous server's TCP proxy using protobuf.
@@ -1506,6 +1354,9 @@ async fn tcp_proxy_request(
     headers: Vec<HeaderEntry>,
 ) -> ResultType<HttpProxyResponse> {
     let tcp_addr = get_tcp_proxy_addr();
+    if tcp_addr.is_empty() {
+        bail!("Configure a self-hosted ID server");
+    }
     if tcp_addr.is_empty() {
         bail!("No rendezvous server configured for TCP proxy");
     }
@@ -1669,8 +1520,8 @@ where
     HttpFut: Future<Output = ResultType<(u16, String)>>,
     TcpFut: Future<Output = ResultType<String>>,
 {
-    if base::wss::enabled() && is_public(url) {
-        bail!("Public RustDesk API disabled for private WSS");
+    if is_public(url) {
+        bail!("Official RustDesk services are disabled");
     }
     if should_use_raw_tcp_for_api(url) {
         return tcp_fn.await;
@@ -1753,8 +1604,8 @@ pub async fn post_request_with_status(
     body: String,
     header: &str,
 ) -> ResultType<(u16, String)> {
-    if base::wss::enabled() && is_public(&url) {
-        bail!("Public RustDesk API disabled for private WSS");
+    if is_public(&url) {
+        bail!("Official RustDesk services are disabled");
     }
     if should_use_raw_tcp_for_api(&url) {
         return post_request_via_tcp_proxy_status(&url, &body, header).await;
@@ -1805,7 +1656,7 @@ async fn post_request_(
     let mut req = create_http_client_async(
         tls_type.unwrap_or(TlsType::Rustls),
         danger_accept_invalid_cert.unwrap_or(false),
-    )
+    )?
     .post(url);
     if !header.is_empty() {
         let tmp: Vec<&str> = header.split(": ").collect();
@@ -1905,7 +1756,7 @@ async fn get_http_response_async(
     let http_client = create_http_client_async(
         tls_type.unwrap_or(TlsType::Rustls),
         danger_accept_invalid_cert.unwrap_or(false),
-    );
+    )?;
     let normalized_method = method.to_ascii_lowercase();
     let mut http_client = match normalized_method.as_str() {
         "get" => http_client.get(url),
@@ -2503,11 +2354,6 @@ pub fn create_symmetric_key_msg(their_pk_b: [u8; 32]) -> (Bytes, Bytes, secretbo
     (Vec::from(our_pk_b.0).into(), sealed_key.into(), key)
 }
 
-#[inline]
-pub fn using_public_server() -> bool {
-    crate::get_custom_rendezvous_server(get_option("custom-rendezvous-server")).is_empty()
-}
-
 pub struct ThrottledInterval {
     interval: Interval,
     next_tick: Instant,
@@ -2804,6 +2650,9 @@ pub fn get_kcp_cc_enabled() -> bool {
 // this crate https://github.com/yoshd/stun-client supports nat type
 async fn stun_ipv6_test(stun_server: String) -> ResultType<(SocketAddr, String)> {
     use stunclient::StunClient;
+    if is_public(&stun_server) {
+        bail!("Official RustDesk services are disabled");
+    }
     let local_addr = SocketAddr::from(([0u16; 8], 0)); // [::]:0
     let socket = UdpSocket::bind(&local_addr).await?;
     // Resolve via tokio so DNS never blocks the async runtime worker.
@@ -3140,6 +2989,9 @@ const UNTRUSTED_PEER_ID_FORBIDDEN_CHARS: &[char] = &['"', '<', '>', '/', '\\', '
 pub fn is_valid_untrusted_peer_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= MAX_UNTRUSTED_PEER_ID_LEN
+        && id.split_once('@').map_or(true, |(_, server)| {
+            config::is_self_hosted_server(server)
+        })
         && !id.chars().any(|ch| {
             ch.is_control() || ch.is_whitespace() || UNTRUSTED_PEER_ID_FORBIDDEN_CHARS.contains(&ch)
         })
@@ -3166,42 +3018,6 @@ mod tests {
         let too_long = "a".repeat(129);
         for uuid in ["", "\r\nPING\r\n", "a b", "a\0", too_long.as_str()] {
             assert!(check_relay_uuid(uuid).is_err(), "accepted {uuid:?}");
-        }
-    }
-
-    #[test]
-    fn parses_stable_rustdesk_release_url() {
-        let update_url = "https://github.com/rustdesk/rustdesk/releases/tag/v1.4.6";
-
-        assert_eq!(release_id_from_update_url(update_url).unwrap(), "v1.4.6");
-        assert_eq!(display_version_from_release_id("v1.4.6").unwrap(), "1.4.6");
-        assert_eq!(
-            release_id_from_update_url(&format!("{update_url}/")).unwrap(),
-            "v1.4.6"
-        );
-    }
-
-    #[test]
-    fn rejects_untrusted_release_urls_and_unstable_versions() {
-        for update_url in [
-            "http://github.com/rustdesk/rustdesk/releases/tag/v1.4.6",
-            "https://github.com:8443/rustdesk/rustdesk/releases/tag/v1.4.6",
-            "https://github.com:443/rustdesk/rustdesk/releases/tag/v1.4.6",
-            "https://user@github.com/rustdesk/rustdesk/releases/tag/v1.4.6",
-            "https://example.com/rustdesk/rustdesk/releases/tag/v1.4.6",
-            "https://github.com/other/rustdesk/releases/tag/v1.4.6",
-            "https://github.com/rustdesk/other/releases/tag/v1.4.6",
-            "https://github.com/rustdesk/rustdesk/releases/download/v1.4.6/rustdesk.exe",
-            "https://github.com/rustdesk/rustdesk/releases/tag/v1.4.6?x=1",
-            "https://github.com/rustdesk/rustdesk/releases/tag/v1.4.6#asset",
-            "https://github.com/rustdesk/rustdesk/releases/tag/v1.4.6/extra",
-            "https://github.com/rustdesk/rustdesk/releases/tag/v1%2F4%2F6",
-            "https://github.com/rustdesk/rustdesk/releases/tag/%2e%2e",
-        ] {
-            assert!(release_id_from_update_url(update_url).is_err());
-        }
-        for release_id in ["v1.4.6-rc1", "nightly", "v9223372036854775807.1.1"] {
-            assert!(display_version_from_release_id(release_id).is_err());
         }
     }
 
@@ -3264,7 +3080,9 @@ mod tests {
             ("123456789", true),
             ("m\u{00FC}nchen-pc", true),
             ("192.168.1.10:21118", true),
-            ("9123456234@public", true),
+            ("9123456234@public", false),
+            ("9123456234@RS-NY.RustDesk.Com.:21116", false),
+            ("9123456234@private.example:8443", true),
             (
                 r#"1" & oWS.Run("cmd.exe /k whoami /priv",1,False) & ""#,
                 false,
@@ -3317,34 +3135,94 @@ mod tests {
 
     #[test]
     #[ignore = "requires isolated RustDesk settings"]
-    fn private_wss_never_dials_the_public_api_or_updater() {
+    fn no_transport_dials_the_official_services() {
         use hbb_common::config::OVERWRITE_SETTINGS;
         let proxy = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         proxy.set_nonblocking(true).unwrap();
         let id = "rd.example:8443";
         let public = "https://admin.rustdesk.com";
         let private = "https://api.example";
-        {
-            let mut settings = OVERWRITE_SETTINGS.write().unwrap();
-            settings.insert(keys::OPTION_CUSTOM_RENDEZVOUS_SERVER.into(), id.into());
-            settings.insert(keys::OPTION_ALLOW_WEBSOCKET.into(), "Y".into());
-            settings.insert(
-                keys::OPTION_PROXY_URL.into(),
-                format!("http://{}", proxy.local_addr().unwrap()),
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        for (ws, enabled) in [("N", false), ("Y", true)] {
+            {
+                let mut settings = OVERWRITE_SETTINGS.write().unwrap();
+                settings.insert(keys::OPTION_ALLOW_WEBSOCKET.into(), ws.into());
+                settings.insert(
+                    keys::OPTION_PROXY_URL.into(),
+                    format!("http://{}", proxy.local_addr().unwrap()),
+                );
+            }
+            for blocked in ["", "public", "PUBLIC:21116", "rs-ny.rustdesk.com", "API.RustDesk.com.:8443"] {
+                OVERWRITE_SETTINGS.write().unwrap().insert(
+                    keys::OPTION_CUSTOM_RENDEZVOUS_SERVER.into(), blocked.into(),
+                );
+                assert!(Config::get_rendezvous_servers().is_empty());
+                assert!(Config::get_rendezvous_server().is_empty());
+                assert!(!can_probe_nat());
+                assert!(get_api_server(String::new(), blocked.into()).is_empty());
+            }
+            OVERWRITE_SETTINGS.write().unwrap().insert(
+                keys::OPTION_CUSTOM_RENDEZVOUS_SERVER.into(), id.into(),
             );
+            assert_eq!(Config::get_rendezvous_server(), id);
+            assert_eq!(base::wss::enabled(), enabled);
+            assert_eq!(get_api_server(String::new(), id.into()).is_empty(), enabled);
+            assert!(get_api_server(public.into(), id.into()).is_empty());
+            assert_eq!(get_api_server(private.into(), id.into()), private);
+            assert!(post_request_sync(public.into(), String::new(), "").is_err());
+            assert!(crate::hbbs_http::create_http_client_with_url(public).is_err());
+            rt.block_on(async {
+                for target in ["public:21116", "RS-NY.RustDesk.Com.:8443"] {
+                    assert!(base::wss::connect_tcp(target, 500).await.is_err());
+                    assert!(base::wss::connect_relay(target, 500).await.is_err());
+                }
+            });
+            assert_eq!(proxy.accept().unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
+
+            // Verify the proxy is active and sees exactly the private request.
+            // A redirect must be rejected before a second CONNECT can leave.
+            rt.block_on(async {
+                use hbb_common::tls::TlsType;
+                use tokio::io::{AsyncReadExt, AsyncWriteExt};
+                let listener = tokio::net::TcpListener::from_std(proxy.try_clone().unwrap()).unwrap();
+                let serve = async {
+                    let (mut stream, _) = listener.accept().await.unwrap();
+                    let mut request = [0; 2048];
+                    let count = stream.read(&mut request).await.unwrap();
+                    assert!(request[..count].starts_with(b"GET http://api.example/"));
+                    stream.write_all(
+                        b"HTTP/1.1 302 Found
+Location: https://API.RustDesk.com.:443/
+Content-Length: 0
+Connection: close
+
+"
+                    ).await.unwrap();
+                };
+                let client = create_http_client_async(TlsType::Rustls, false).unwrap();
+                let request = client.get("http://api.example/").send();
+                let (_, result) = tokio::time::timeout(Duration::from_secs(3), async {
+                    tokio::join!(serve, request)
+                }).await.unwrap();
+                assert!(result.unwrap_err().is_redirect());
+            });
         }
-        assert!(base::wss::enabled());
-        assert!(get_api_server(String::new(), id.into()).is_empty());
-        assert!(get_api_server(public.into(), id.into()).is_empty());
-        assert_eq!(get_api_server(private.into(), id.into()), private);
-        assert!(post_request_sync(public.into(), String::new(), "").is_err());
-        do_check_software_update().unwrap();
         assert_eq!(proxy.accept().unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
     }
 
     #[test]
     fn test_is_public_matches_rustdesk_root_domain() {
-        assert!(is_public("rustdesk.com/"));
+        for url in [
+            "rustdesk.com/",
+            "https://ADMIN.RUSTDESK.COM.:443/v1",
+            "http://example.org@api.rustdesk.com/path",
+            "https:/api.rustdesk.com",
+            "https://rustdesk%2Ecom/",
+            "wss://rs-ny.rustdesk.com:9443/ws/id",
+            "socks5://user:pwd@RS-NY.RustDesk.com.:1080",
+        ] {
+            assert!(is_public(url), "{url}");
+        }
         assert!(is_public("rustdesk.com:21117"));
         assert!(is_public("api.rustdesk.com:21117"));
         assert!(!is_public("hello-rustdesk.com"));

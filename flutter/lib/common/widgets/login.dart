@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter_hbb/utils/service_policy.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_hbb/common/hbbs/hbbs.dart';
@@ -308,9 +309,11 @@ class _WidgetOPState extends State<WidgetOP> {
   }
 
   Future<void> _launchAuthUrl(String url) async {
+    final uri = Uri.tryParse(url);
+    if (uri == null || !allowsServiceUrl(uri)) return;
     try {
       final launched = await launchUrl(
-        Uri.parse(url),
+        uri,
         mode: LaunchMode.externalApplication,
       );
       if (!launched) {

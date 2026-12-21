@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter_hbb/utils/service_policy.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -527,8 +528,6 @@ class _GeneralState extends State<_General> {
     final relayOnly = widget.relayOnly.value;
     final incomingOnly = bind.isIncomingOnly();
     final outgoingOnly = bind.isOutgoingOnly();
-    final showAutoUpdate = (isWindows && bind.mainIsInstalled()) ||
-    (isMacOS && bind.mainIsInstalled() && bind.mainIsInstalledDaemon(prompt: false) && !bind.isCustomClient());
     final children = <Widget>[
       if (!isWeb && isWindows && !incomingOnly)
         _OptionCheckBox(
@@ -604,13 +603,6 @@ class _GeneralState extends State<_General> {
             ),
           ),
       ],
-      if (showAutoUpdate)
-        _OptionCheckBox(
-          context,
-          'Auto update',
-          kOptionAllowAutoUpdate,
-          isServer: true,
-        ),
       if (isWindows && !outgoingOnly)
         _OptionCheckBox(
           context,
@@ -1978,50 +1970,38 @@ class _NetworkState extends State<_Network> with AutomaticKeepAliveClientMixin {
                       : Icons.verified_outlined),
                 ),
               ],
-              if (!isWeb)
-                futureBuilder(
-                  future: bind.mainIsUsingPublicServer(),
-                  hasData: (isUsingPublicServer) {
-                    if (isUsingPublicServer) {
-                      return Offstage();
-                    } else {
-                      return Column(
-                        children: [
-                          if (!hideServer || !hideProxy || !hideWebSocket)
-                            divider,
-                          switchWidget(
-                              Icons.no_encryption_outlined,
-                              'Allow insecure TLS fallback',
-                              'allow-insecure-tls-fallback-tip',
-                              kOptionAllowInsecureTLSFallback),
-                          if (!outgoingOnly) divider,
-                          if (!outgoingOnly)
-                            listTile(
-                              icon: Icons.lan_outlined,
-                              title: 'Disable UDP',
-                              showTooltip: true,
-                              tooltipMessage:
-                                  '${translate('disable-udp-tip')}\n\n${translate('server-oss-not-support-tip')}',
-                              trailing: Switch(
-                                value: bind.mainGetOptionSync(
-                                        key: kOptionDisableUdp) ==
-                                    'Y',
-                                onChanged:
-                                    locked || isOptionFixed(kOptionDisableUdp)
-                                        ? null
-                                        : (value) async {
-                                            await bind.mainSetOption(
-                                                key: kOptionDisableUdp,
-                                                value: value ? 'Y' : 'N');
-                                            setState(() {});
-                                          },
-                              ),
-                            ),
-                        ],
-                      );
-                    }
-                  },
-                ),
+              if (!isWeb) ...[
+                if (!hideServer || !hideProxy || !hideWebSocket)
+                  divider,
+                switchWidget(
+                    Icons.no_encryption_outlined,
+                    'Allow insecure TLS fallback',
+                    'allow-insecure-tls-fallback-tip',
+                    kOptionAllowInsecureTLSFallback),
+                if (!outgoingOnly) divider,
+                if (!outgoingOnly)
+                  listTile(
+                    icon: Icons.lan_outlined,
+                    title: 'Disable UDP',
+                    showTooltip: true,
+                    tooltipMessage:
+                        '${translate('disable-udp-tip')}\n\n${translate('server-oss-not-support-tip')}',
+                    trailing: Switch(
+                      value: bind.mainGetOptionSync(
+                              key: kOptionDisableUdp) ==
+                          'Y',
+                      onChanged:
+                          locked || isOptionFixed(kOptionDisableUdp)
+                              ? null
+                              : (value) async {
+                                  await bind.mainSetOption(
+                                      key: kOptionDisableUdp,
+                                      value: value ? 'Y' : 'N');
+                                  setState(() {});
+                                },
+                    ),
+                  ),
+              ],
             ],
           ),
         ),
@@ -2688,15 +2668,7 @@ class _AboutState extends State<_About> {
                       .marginSymmetric(vertical: 4.0)),
               InkWell(
                   onTap: () {
-                    launchUrlString('https://rustdesk.com/privacy.html');
-                  },
-                  child: Text(
-                    translate('Privacy Statement'),
-                    style: linkStyle,
-                  ).marginSymmetric(vertical: 4.0)),
-              InkWell(
-                  onTap: () {
-                    launchUrlString('https://rustdesk.com');
+                    launchUrlString(projectUrl);
                   },
                   child: Text(
                     translate('Website'),

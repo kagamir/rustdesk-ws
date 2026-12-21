@@ -2232,7 +2232,11 @@ pub async fn get_nat_type(ms_timeout: u64) -> i32 {
 
 pub async fn get_rendezvous_servers(ms_timeout: u64) -> Vec<String> {
     if let Ok(Some(v)) = get_config_async("rendezvous_servers", ms_timeout).await {
-        return v.split(',').map(|x| x.to_owned()).collect();
+        return v
+            .split(',')
+            .filter(|x| hbb_common::config::is_self_hosted_server(x))
+            .map(|x| x.to_owned())
+            .collect();
     }
     return Config::get_rendezvous_servers();
 }

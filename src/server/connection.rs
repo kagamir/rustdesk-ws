@@ -3158,6 +3158,11 @@ impl Connection<'_> {
                         return false;
                     }
                     let (addr, _is_rdp) = Self::normalize_port_forward_target(&mut pf);
+                    if crate::is_public(&addr) {
+                        self.send_login_error("Official RustDesk services are disabled")
+                            .await;
+                        return false;
+                    }
                     self.port_forward_address = addr;
                 }
                 _ => {

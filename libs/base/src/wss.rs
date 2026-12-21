@@ -33,11 +33,6 @@ pub async fn wait_for_relay_only() {
     }
 }
 
-pub fn official_host(host: &str) -> bool {
-    let host = host.trim_end_matches('.').to_ascii_lowercase();
-    host == "rustdesk.com" || host.ends_with(".rustdesk.com")
-}
-
 #[derive(Clone, Copy, PartialEq)]
 enum Service {
     Id,
@@ -64,8 +59,8 @@ fn secure_endpoint(
         bail!("Private WebSocket connections require a DNS name");
     }
 
-    if official_host(&host) {
-        bail!("Public RustDesk servers are disabled for private WSS");
+    if config::is_official_server(&host) {
+        bail!("Official RustDesk services are disabled");
     }
 
     // Only trust ports in local settings. The target may carry a synthetic
@@ -103,6 +98,9 @@ pub async fn connect_relay(target: impl AsRef<str>, ms_timeout: u64) -> ResultTy
 }
 
 async fn connect(target: &str, service: Service, ms_timeout: u64) -> ResultType<Stream> {
+    if !config::is_self_hosted_server(target) {
+        bail!("Configure a self-hosted server");
+    }
     if !enabled() {
         return socket_client::connect_tcp(target, ms_timeout).await;
     }
