@@ -1,6 +1,6 @@
 # 自建 RustDesk WSS 中继
 
-在两端使用本仓库构建的原生客户端，通过同一个域名访问 Caddy。公网只需放行 TCP 443。设备按 ID 连接，双方都可以在 NAT 后面。无人值守仍需在被控端安装服务并配置访问权限和密码。
+在两端使用本仓库构建的原生客户端，通过同一个域名访问 Caddy。公网只需放行一个 WSS 端口，默认 TCP 443。设备按 ID 连接，双方都可以在 NAT 后面。无人值守仍需在被控端安装服务并配置访问权限和密码。
 
 | 公网入口 | 仅本机监听的后端 | 用途 |
 | --- | --- | --- |
@@ -47,10 +47,12 @@ cat id_ed25519.pub
 域名解析到服务器，使用可信域名证书。在仓库根目录运行以下命令，或把 [Caddyfile](Caddyfile) 的站点块合入现有配置，并在 Caddy 服务环境里设置域名。已有站点共用域名时只合入两个 `handle` 块，保留原站点的默认处理逻辑。
 
 ```sh
-export RUSTDESK_DOMAIN=rd.example.com
+export RUSTDESK_DOMAIN=rd.example.com  # 或 rd.example.com:8443
 caddy validate --config wss/Caddyfile
 caddy run --config wss/Caddyfile
 ```
+
+使用自定义端口时，只改 Caddy 的公网监听端口和客户端 ID 服务器，保留两个后端端口。请确保域名证书能正常签发和续期。
 
 示例假定 Caddy 与两个后端在同一主机和网络命名空间。Caddy 会覆盖 `X-Real-IP`，后端信任该头，请勿向公网开放 21115–21119。使用容器时可用 `HBBS_WS` 和 `HBBR_WS` 指向仅反代可访问的内部地址，并相应调整后端绑定。不要设置短于心跳间隔的代理超时。
 
@@ -60,14 +62,16 @@ caddy run --config wss/Caddyfile
 
 | 选项 | 值 |
 | --- | --- |
-| ID 服务器 | `rd.example.com`，只填域名 |
-| 中继服务器 | 留空，默认复用 ID 域名 |
+| ID 服务器 | `rd.example.com` 或 `rd.example.com:8443` |
+| 中继服务器 | 留空，复用 ID 域名和 WSS 端口 |
 | API 服务器 | 留空，开源服务端无需 HTTP API |
 | Key | 上一步读取的服务器公钥 |
 | 使用 WebSocket | 开启 |
 | 允许回退到不安全的 TLS 连接 | 关闭，开启时私有 WSS 会拒绝连接 |
 
-如果修改 Caddy 的 HTTPS 端口，请在两端 `RustDesk2.toml` 的 `[options]` 下设置 `websocket-port = '8443'` 等实际端口。ID 地址中的端口用于区分 RustDesk 的逻辑服务，不要把 443 填进 ID 或中继服务器字段。
+两端都填相同的 ID 服务器，无需输入 `wss://` 或路径。支持 1–65535 的端口。例如填 `rd.example.com:8443`，注册、心跳和在线查询走 `wss://rd.example.com:8443/ws/id`，中继走 `wss://rd.example.com:8443/ws/relay`。使用独立中继域名时可在中继服务器填 `relay.example.com:9443`。
+
+旧版 `RustDesk2.toml` 的 `[options]` 中若已设置 `websocket-port`，这个值仍会优先用于本机配置的服务器。要直接使用界面中填写的端口，请移除该覆盖项。
 
 开启 WebSocket 并配置自建 ID 服务器后，按 ID 连接使用 WSS 中继，禁用 WebRTC 直连。已有私服若依赖明文 WS 或 IP 地址，需要改用域名和可信证书。关闭 WebSocket 后沿用原生连接方式。手动直连 IP、局域网发现、显式配置的 HTTP API 和第三方 Web 客户端不在此模式的范围内。原版开源服务端不提供的改 ID 功能仍不支持。
 

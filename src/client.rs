@@ -1865,7 +1865,7 @@ impl Client {
         let relay_server = check_port(relay_server, RELAY_PORT);
         let use_ws_proxy = base::wss::enabled()
             || (Config::is_proxy() && is_ws_endpoint(&check_ws(&relay_server)));
-        let mut conn = connect_tcp(
+        let mut conn = base::wss::connect_relay(
             ipv4_to_ipv6(relay_server, ipv4 || use_ws_proxy),
             CONNECT_TIMEOUT,
         )
@@ -5407,6 +5407,9 @@ pub mod peer_online {
     async fn create_online_stream() -> ResultType<Stream> {
         let (rendezvous_server, _servers, _contained) =
             crate::get_rendezvous_server(READ_TIMEOUT).await;
+        if base::wss::enabled() {
+            return connect_tcp(rendezvous_server, CONNECT_TIMEOUT).await;
+        }
         let tmp: Vec<&str> = rendezvous_server.split(":").collect();
         if tmp.len() != 2 {
             bail!("Invalid server address: {}", rendezvous_server);

@@ -1379,6 +1379,13 @@ impl RendezvousMediator {
             relay_server = provided_by_rendezvous_server;
         }
         if relay_server.is_empty() {
+            if base::wss::enabled() {
+                // Older clients identify the relay by its logical port. The
+                // public WSS port is local configuration, not a port offset.
+                if let Some((host, _)) = socket_client::split_host_port(&self.host) {
+                    return check_port(host, config::RELAY_PORT);
+                }
+            }
             relay_server = crate::increase_port(&self.host, 1);
         }
         relay_server

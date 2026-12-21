@@ -669,7 +669,7 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("download-new-version-failed-tip", "下載失敗，您可以重試或點選\"下載\"按鈕以從發布網址下載，並手動升級。"),
         ("Auto update", "自動更新"),
         ("update-failed-check-msi-tip", "安裝方式偵測失敗，請點選\"下載\"按鈕以從發布網址下載，並手動升級。"),
-        ("websocket_tip", "自架伺服器請填寫網域名稱並使用支援 WebSocket 註冊的 hbbs。連線透過 WSS 中繼，預設連接埠為 443。請關閉不安全的 TLS 回退。"),
+        ("websocket_tip", "自架 ID 伺服器請填寫網域名稱或網域名稱:連接埠（如 rd.example.com:8443）並使用支援 WebSocket 註冊的 hbbs。連線透過 WSS 中繼，預設連接埠為 443。請關閉不安全的 TLS 回退。"),
         ("Use WebSocket", "使用 WebSocket"),
         ("Trackpad speed", "觸控板速度"),
         ("Default trackpad speed", "預設觸控板速度"),

@@ -11,16 +11,16 @@ use hbb_common::{
 use tokio::time::{sleep, Duration};
 
 const ID: &str = "123456789";
-const SERVER: &str = "localhost:21116";
+const SERVER: &str = "localhost:34443";
 const RELAY: &str = "localhost:21117";
 
 fn configure() {
     let mut options = OVERWRITE_SETTINGS.write().unwrap();
     for (key, value) in [
         (OPTION_ALLOW_WEBSOCKET, "Y"),
-        (OPTION_CUSTOM_RENDEZVOUS_SERVER, "localhost"),
+        (OPTION_CUSTOM_RENDEZVOUS_SERVER, SERVER),
         (OPTION_API_SERVER, ""),
-        (OPTION_WEBSOCKET_PORT, "34443"),
+        (OPTION_WEBSOCKET_PORT, ""),
         (OPTION_ALLOW_INSECURE_TLS_FALLBACK, "N"),
     ] {
         options.insert(key.into(), value.into());
@@ -58,7 +58,7 @@ async fn register(id: &str, pk: &[u8], uuid: u8, expected: Registration) -> Stre
 }
 
 async fn online() -> u8 {
-    let mut socket = open("localhost:21115").await;
+    let mut socket = open(SERVER).await;
     let mut msg = RendezvousMessage::new();
     msg.set_online_request(OnlineRequest {
         peers: vec!["no-echo".into(), ID.into()],
@@ -74,9 +74,8 @@ async fn online() -> u8 {
 #[ignore = "requires the isolated Caddy fixture in wss/smoke.sh"]
 async fn untrusted_certificate() {
     configure();
-    for target in [SERVER, RELAY] {
-        assert!(wss::connect_tcp(target, 5_000).await.is_err());
-    }
+    assert!(wss::connect_tcp(SERVER, 5_000).await.is_err());
+    assert!(wss::connect_relay(RELAY, 5_000).await.is_err());
 }
 
 #[tokio::test]
@@ -152,8 +151,8 @@ async fn private_session() {
         licence_key: key,
         ..Default::default()
     });
-    let mut a = open(RELAY).await;
-    let mut b = open(RELAY).await;
+    let mut a = wss::connect_relay(RELAY, 5_000).await.unwrap();
+    let mut b = wss::connect_relay(RELAY, 5_000).await.unwrap();
     a.send(&msg).await.unwrap();
     b.send(&msg).await.unwrap();
     let encryption_key = secretbox::gen_key();

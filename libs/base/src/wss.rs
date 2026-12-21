@@ -1,10 +1,12 @@
 //! Native self-hosted ID, presence and relay connections.
-use crate::config::keys::OPTION_CUSTOM_RENDEZVOUS_SERVER;
+use crate::config::keys::{
+    OPTION_CUSTOM_RENDEZVOUS_SERVER, OPTION_RELAY_SERVER, OPTION_WEBSOCKET_PORT,
+};
 use hbb_common::{
     bail,
     config::{self, Config},
     socket_client,
-    websocket::{check_ws, WsFramedStream},
+    websocket::WsFramedStream,
     ResultType, Stream,
 };
 
@@ -15,7 +17,19 @@ pub fn enabled() -> bool {
             || !config::PROD_RENDEZVOUS_SERVER.read().unwrap().is_empty())
 }
 
-fn secure_endpoint(target: &str) -> ResultType<String> {
+#[derive(Clone, Copy, PartialEq)]
+enum Service {
+    Id,
+    Relay,
+}
+
+fn secure_endpoint(
+    target: &str,
+    service: Service,
+    id: &str,
+    relay: &str,
+    override_port: &str,
+) -> ResultType<String> {
     let Some((host, port)) = socket_client::split_host_port(target) else {
         bail!("Expected a private RustDesk server domain and port");
     };
@@ -28,26 +42,58 @@ fn secure_endpoint(target: &str) -> ResultType<String> {
     {
         bail!("Private WebSocket connections require a DNS name");
     }
-    // Keep the shared port/path mapping, independent of any optional HTTP API.
-    let url = check_ws(target);
-    match url
-        .strip_prefix("ws://")
-        .or_else(|| url.strip_prefix("wss://"))
-    {
-        Some(address) => Ok(format!("wss://{address}")),
-        None => bail!("Could not resolve private WebSocket endpoint"),
+
+    // Only trust ports in local settings. The target may carry a synthetic
+    // RustDesk port, or a relay address announced by the other peer.
+    let mut authority = host.clone();
+    for server in [if service == Service::Relay { relay } else { "" }, id] {
+        let (name, port) = server.split_once(':').unwrap_or((server, ""));
+        if !name.eq_ignore_ascii_case(&host) {
+            continue;
+        }
+        let port = if override_port.is_empty() {
+            port
+        } else {
+            override_port
+        };
+        if !port.is_empty() {
+            let port = port.parse::<std::num::NonZeroU16>()?;
+            authority = format!("{host}:{port}");
+            break;
+        }
     }
+    let path = match service {
+        Service::Id => "/ws/id",
+        Service::Relay => "/ws/relay",
+    };
+    Ok(format!("wss://{authority}{path}"))
 }
 
 pub async fn connect_tcp(target: impl AsRef<str>, ms_timeout: u64) -> ResultType<Stream> {
-    let target = target.as_ref();
+    connect(target.as_ref(), Service::Id, ms_timeout).await
+}
+
+pub async fn connect_relay(target: impl AsRef<str>, ms_timeout: u64) -> ResultType<Stream> {
+    connect(target.as_ref(), Service::Relay, ms_timeout).await
+}
+
+async fn connect(target: &str, service: Service, ms_timeout: u64) -> ResultType<Stream> {
     if !enabled() {
         return socket_client::connect_tcp(target, ms_timeout).await;
     }
     if config::allow_insecure_tls_fallback() {
         bail!("Disable insecure TLS fallback to use private WSS");
     }
-    let url = secure_endpoint(target)?;
+    // The singular getter appends :21116 to a bare domain. Use the original
+    // address so an explicit :21116 is distinguishable from the HTTPS default.
+    let servers = Config::get_rendezvous_servers();
+    let url = secure_endpoint(
+        target,
+        service,
+        servers.first().map(String::as_str).unwrap_or_default(),
+        &Config::get_option(OPTION_RELAY_SERVER),
+        &Config::get_option(OPTION_WEBSOCKET_PORT),
+    )?;
     Ok(Stream::WebSocket(
         WsFramedStream::new(url, None, ms_timeout).await?,
     ))
@@ -58,15 +104,56 @@ mod tests {
     use super::*;
 
     #[test]
+    fn registration_and_relay_share_any_configured_port() {
+        for port in [1, 2, 443, 8443, 21115, 21116, 21117, 65535] {
+            let addr = format!("rd.example:{port}");
+            for (service, path) in [(Service::Id, "id"), (Service::Relay, "relay")] {
+                assert_eq!(
+                    secure_endpoint(&addr, service, &addr, "", "").unwrap(),
+                    format!("wss://{addr}/ws/{path}")
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn only_local_settings_choose_the_proxy_port() {
+        assert_eq!(
+            secure_endpoint("rd:21116", Service::Id, "rd", "", "").unwrap(),
+            "wss://rd/ws/id"
+        );
+        for (target, id, relay, port, expected) in [
+            ("rd:21117", "rd", "", "", "rd"),
+            ("rd:21117", "rd:8443", "rd:9443", "", "rd:9443"),
+            ("rd:21117", "rd:21116", "", "8443", "rd:8443"),
+            ("relay:21117", "rd:8443", "RELAY:7443", "", "relay:7443"),
+            ("other:123", "rd:8443", "relay", "7443", "other"),
+        ] {
+            assert_eq!(
+                secure_endpoint(target, Service::Relay, id, relay, port).unwrap(),
+                format!("wss://{expected}/ws/relay")
+            );
+        }
+        for port in ["0", "65536", "abc"] {
+            assert!(secure_endpoint("rd:21116", Service::Id, "rd", "", port).is_err());
+        }
+    }
+
+    #[test]
     fn rejects_plain_ip_and_url_inputs() {
         for invalid in [
             "127.0.0.1:21116",
             "[::1]:21117",
             "ws://host:21116",
             "a@b:21116",
+            "host:0",
             "host:65536",
         ] {
-            assert!(secure_endpoint(invalid).is_err(), "{invalid:?}");
+            assert!(
+                secure_endpoint(invalid, Service::Id, "host", "", "").is_err(),
+                "{:?}",
+                invalid
+            );
         }
     }
 }

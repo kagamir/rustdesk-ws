@@ -244,7 +244,7 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("{}-to-update-tip", "{} will close now and install the new version."),
         ("download-new-version-failed-tip", "Download failed. You can try again or click the \"Download\" button to download from the release page and upgrade manually."),
         ("update-failed-check-msi-tip", "Installation method check failed. Please click the \"Download\" button to download from the release page and upgrade manually."),
-        ("websocket_tip", "For self-hosting, enter a domain and use an hbbs with WebSocket registration support. Sessions use WSS relay on port 443 by default. Disable insecure TLS fallback."),
+        ("websocket_tip", "For self-hosting, enter a domain or domain:port (e.g. rd.example.com:8443) as the ID server and use an hbbs with WebSocket registration support. Sessions use WSS relay on port 443 by default. Disable insecure TLS fallback."),
         ("terminal-admin-login-tip", "Please input the administrator username and password of the controlled side."),
         ("elevation_username_tip", "Input username or domain\\username"),
         ("allow-insecure-tls-fallback-tip", "By default, RustDesk verifies the server certificate for protocols using TLS.\nWith this option enabled, RustDesk will fall back to skipping the verification step and proceed in case of verification failure."),
