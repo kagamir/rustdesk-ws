@@ -14,7 +14,7 @@
 | 平台 | 产物 |
 | --- | --- |
 | Windows x64 | 便携 EXE，未做 Authenticode 签名 |
-| macOS Apple Silicon、Intel | 各一份 DMG，使用本地签名，未经 Apple 公证 |
+| macOS Apple Silicon（ARM64） | DMG，使用本地签名，未经 Apple 公证 |
 | Linux x64 | DEB 客户端 |
 | Android ARM64 | APK 客户端 |
 | Linux amd64、arm64 | 各一份服务端 tar.gz，含 hbbs、hbbr、Caddyfile、说明和许可证 |

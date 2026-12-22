@@ -14,19 +14,15 @@ case "$PLATFORM" in
         (cd libs/portable && python generate.py -f ../../rustdesk/ -o . -e ../../rustdesk/rustdesk.exe)
         mv target/release/rustdesk-portable-packer.exe "$out.exe"
         ;;
-    macos-arm64|macos-x64)
-        args=(--flutter --hwcodec --unix-file-copy-paste)
-        if [[ "$PLATFORM" == macos-arm64 ]]; then
-            # ScreenCaptureKit needs a consistent deployment target across Rust, pods and Xcode.
-            export MACOSX_DEPLOYMENT_TARGET=12.3
-            sed -i 's/MACOSX_DEPLOYMENT_TARGET=[0-9.]\+/MACOSX_DEPLOYMENT_TARGET=12.3/' build.py
-            sed -i "s/platform :osx, '.*'/platform :osx, '12.3'/" flutter/macos/Podfile
-            sed -i 's/osx_minimum_system_version = "[0-9.]\+"/osx_minimum_system_version = "12.3"/' Cargo.toml
-            sed -i 's/MACOSX_DEPLOYMENT_TARGET = [0-9.]\+;/MACOSX_DEPLOYMENT_TARGET = 12.3;/' \
-                flutter/macos/Runner.xcodeproj/project.pbxproj
-            args+=(--screencapturekit)
-        fi
-        python3 build.py "${args[@]}"
+    macos-arm64)
+        # ScreenCaptureKit needs a consistent deployment target across Rust, pods and Xcode.
+        export MACOSX_DEPLOYMENT_TARGET=12.3
+        sed -i 's/MACOSX_DEPLOYMENT_TARGET=[0-9.]\+/MACOSX_DEPLOYMENT_TARGET=12.3/' build.py
+        sed -i "s/platform :osx, '.*'/platform :osx, '12.3'/" flutter/macos/Podfile
+        sed -i 's/osx_minimum_system_version = "[0-9.]\+"/osx_minimum_system_version = "12.3"/' Cargo.toml
+        sed -i 's/MACOSX_DEPLOYMENT_TARGET = [0-9.]\+;/MACOSX_DEPLOYMENT_TARGET = 12.3;/' \
+            flutter/macos/Runner.xcodeproj/project.pbxproj
+        python3 build.py --flutter --hwcodec --unix-file-copy-paste --screencapturekit
         app=flutter/build/macos/Build/Products/Release/RustDesk.app
         bash .github/scripts/sign-macos-app.sh "$app" - flutter/macos/Runner/Release.entitlements
         bash .github/scripts/package-macos.sh "$app" "$out.dmg"

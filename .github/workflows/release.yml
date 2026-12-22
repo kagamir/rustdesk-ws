@@ -79,7 +79,6 @@ jobs:
         include:
           - {platform: windows-x64, runner: windows-2022, triplet: x64-windows-static, rust: '1.75', flutter: '3.24.5', bridge: standard}
           - {platform: macos-arm64, runner: macos-26, triplet: arm64-osx, rust: '1.81', flutter: '3.44.9', bridge: modern}
-          - {platform: macos-x64, runner: macos-26-intel, triplet: x64-osx, rust: '1.81', flutter: '3.24.5', bridge: standard}
           - {platform: linux-x64, runner: ubuntu-24.04, triplet: x64-linux, rust: '1.75', flutter: '3.24.5', bridge: standard}
           - {platform: android-arm64, runner: ubuntu-24.04, triplet: arm64-android, rust: '1.75', flutter: '3.24.5', bridge: standard}
     env:
@@ -132,15 +131,8 @@ jobs:
           brew install gnu-sed
           echo "$(brew --prefix gnu-sed)/libexec/gnubin" >> "$GITHUB_PATH"
           command -v pkg-config || brew install pkg-config
-          if [[ "$PLATFORM" == macos-x64 ]]; then
-            curl -fsSLO https://www.nasm.us/pub/nasm/releasebuilds/2.16.03/macosx/nasm-2.16.03-macosx.zip
-            echo '0d29bcd8a5fc617333f4549c7c1f93d1866a4a0915c40359e0a8585bb1a5aa75  nasm-2.16.03-macosx.zip' | shasum -a 256 -c -
-            unzip -q nasm-2.16.03-macosx.zip
-            echo "$PWD/nasm-2.16.03" >> "$GITHUB_PATH"
-          else
-            brew install nasm
-            nasm -v
-          fi
+          brew install nasm
+          nasm -v
       - uses: KyleMayes/install-llvm-action@ebc0426251bc40c7cd31162802432c68818ab8f0 # v2
         if: runner.os == 'Windows'
         with:
@@ -352,7 +344,7 @@ jobs:
           IMAGE: ${{ needs.image.outputs.reference }}
         run: |
           cd dist
-          for asset in windows-x64.exe macos-{arm64,x64}.dmg linux-x64.deb android-arm64.apk server-linux-{amd64,arm64}.tar.gz; do
+          for asset in windows-x64.exe macos-arm64.dmg linux-x64.deb android-arm64.apk server-linux-{amd64,arm64}.tar.gz; do
             test -s "rustdesk-ws-$asset"
             mv "rustdesk-ws-$asset" "rustdesk-ws-$VERSION-$asset"
           done
