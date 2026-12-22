@@ -1,1 +1,3 @@
 * text=auto
+wss/*.sh text eol=lf
+wss/*.patch text eol=lf
