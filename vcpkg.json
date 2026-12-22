@@ -2,7 +2,8 @@
   "dependencies": [
     {
       "name": "aom",
-      "host": true
+      "host": true,
+      "platform": "!osx"
     },
     {
       "name": "aom",
@@ -14,7 +15,8 @@
     },
     {
       "name": "libjpeg-turbo",
-      "host": true
+      "host": true,
+      "platform": "!osx"
     },
     {
       "name": "libjpeg-turbo",
@@ -27,7 +29,8 @@
     },
     {
       "name": "opus",
-      "host": true
+      "host": true,
+      "platform": "!osx"
     },
     {
       "name": "opus",
@@ -35,7 +38,8 @@
     },
     {
       "name": "libvpx",
-      "host": true
+      "host": true,
+      "platform": "!osx"
     },
     {
       "name": "libvpx",
@@ -43,7 +47,8 @@
     },
     {
       "name": "libyuv",
-      "host": true
+      "host": true,
+      "platform": "!osx"
     },
     {
       "name": "libyuv",
@@ -76,12 +81,12 @@
           "platform": "(windows & !arm & static)"
         }
       ],
-      "platform": "((windows | (linux & !arm32) | osx) & static)"
+      "platform": "((windows | (linux & !arm32)) & static)"
     },
     {
       "name": "ffmpeg",
       "host": false,
-      "platform": "((android | ios | (linux & arm32)) & static)"
+      "platform": "((android | ios | osx | (linux & arm32)) & static)"
     }
   ],
   "vcpkg-configuration": {

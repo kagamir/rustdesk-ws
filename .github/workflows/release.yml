@@ -78,7 +78,8 @@ jobs:
       matrix:
         include:
           - {platform: windows-x64, runner: windows-2022, triplet: x64-windows-static, rust: '1.75', flutter: '3.24.5', bridge: standard}
-          - {platform: macos-arm64, runner: macos-26, triplet: arm64-osx, rust: '1.81', flutter: '3.44.9', bridge: modern}
+          # Cross-compile for Apple Silicon on the Intel pool when native runners are saturated.
+          - {platform: macos-arm64, runner: macos-26-intel, triplet: arm64-osx, rust: '1.81', flutter: '3.44.9', bridge: modern}
           - {platform: linux-x64, runner: ubuntu-24.04, triplet: x64-linux, rust: '1.75', flutter: '3.24.5', bridge: standard}
           - {platform: android-arm64, runner: ubuntu-24.04, triplet: arm64-android, rust: '1.75', flutter: '3.24.5', bridge: standard}
     env:
@@ -131,8 +132,11 @@ jobs:
           brew install gnu-sed
           echo "$(brew --prefix gnu-sed)/libexec/gnubin" >> "$GITHUB_PATH"
           command -v pkg-config || brew install pkg-config
-          brew install nasm
-          nasm -v
+          rustup target add aarch64-apple-darwin
+          curl -fsSLO https://www.nasm.us/pub/nasm/releasebuilds/2.16.03/macosx/nasm-2.16.03-macosx.zip
+          echo '0d29bcd8a5fc617333f4549c7c1f93d1866a4a0915c40359e0a8585bb1a5aa75  nasm-2.16.03-macosx.zip' | shasum -a 256 -c -
+          unzip -q nasm-2.16.03-macosx.zip
+          echo "$PWD/nasm-2.16.03" >> "$GITHUB_PATH"
       - uses: KyleMayes/install-llvm-action@ebc0426251bc40c7cd31162802432c68818ab8f0 # v2
         if: runner.os == 'Windows'
         with:
@@ -151,8 +155,28 @@ jobs:
           channel: stable
           architecture: x64
           flutter-version: ${{ matrix.flutter }}
-      - name: Install Flutter on Linux and macOS
-        if: runner.os != 'Windows'
+      - name: Install Flutter on macOS
+        if: runner.os == 'macOS'
+        env:
+          FLUTTER_VERSION: ${{ matrix.flutter }}
+        run: |
+          cd "$RUNNER_TEMP"
+          base=https://storage.googleapis.com/flutter_infra_release/releases
+          curl -fsSL --retry 4 --retry-all-errors "$base/releases_macos.json" -o releases.json
+          # Flutter runs on the Intel host. Resume the large SDK archive after a dropped connection.
+          sdk=$(jq -ce --arg v "$FLUTTER_VERSION" 'first(.releases[] | select(.version == $v and .channel == "stable" and (.dart_sdk_arch // "x64") == "x64"))' releases.json)
+          archive=$(jq -er .archive <<< "$sdk")
+          for attempt in 1 2 3 4 5; do
+            curl -fsSL -C - --connect-timeout 20 "$base/$archive" -o flutter.zip && break
+            sleep "$attempt"
+          done
+          echo "$(jq -er .sha256 <<< "$sdk")  flutter.zip" | shasum -a 256 -c -
+          unzip -q flutter.zip
+          rm flutter.zip
+          echo "FLUTTER_ROOT=$RUNNER_TEMP/flutter" >> "$GITHUB_ENV"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - name: Install Flutter on Linux
+        if: runner.os == 'Linux'
         uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
         with:
           channel: stable

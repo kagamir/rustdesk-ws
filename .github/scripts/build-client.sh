@@ -17,13 +17,29 @@ case "$PLATFORM" in
     macos-arm64)
         # ScreenCaptureKit needs a consistent deployment target across Rust, pods and Xcode.
         export MACOSX_DEPLOYMENT_TARGET=12.3
-        sed -i 's/MACOSX_DEPLOYMENT_TARGET=[0-9.]\+/MACOSX_DEPLOYMENT_TARGET=12.3/' build.py
         sed -i "s/platform :osx, '.*'/platform :osx, '12.3'/" flutter/macos/Podfile
         sed -i 's/osx_minimum_system_version = "[0-9.]\+"/osx_minimum_system_version = "12.3"/' Cargo.toml
         sed -i 's/MACOSX_DEPLOYMENT_TARGET = [0-9.]\+;/MACOSX_DEPLOYMENT_TARGET = 12.3;/' \
             flutter/macos/Runner.xcodeproj/project.pbxproj
-        python3 build.py --flutter --hwcodec --unix-file-copy-paste --screencapturekit
+        # hwcodec needs the target FFmpeg headers and static libraries, even on an Intel host.
+        deps="$VCPKG_ROOT/installed/arm64-osx"
+        test -s "$deps/include/libavutil/attributes.h"
+        for lib in avcodec avformat avutil; do
+            lipo "$deps/lib/lib$lib.a" -verify_arch arm64
+        done
+        # The host can be Intel. Keep the Rust library, service and Xcode target on arm64.
+        features=$(python3 build.py --print-features --flutter --hwcodec --unix-file-copy-paste --screencapturekit)
+        cargo build --locked --target aarch64-apple-darwin --features "$features" --release
+        rust=target/aarch64-apple-darwin/release
+        # Runner.xcodeproj embeds the library from this fixed path.
+        mkdir -p target/release
+        cp "$rust/liblibrustdesk.dylib" target/release/
+        (cd flutter && FLUTTER_XCODE_ARCHS=arm64 FLUTTER_XCODE_ONLY_ACTIVE_ARCH=NO flutter build macos --release)
         app=flutter/build/macos/Build/Products/Release/RustDesk.app
+        cp "$rust/service" "$app/Contents/MacOS/"
+        for binary in MacOS/RustDesk MacOS/service Frameworks/liblibrustdesk.dylib; do
+            test "$(lipo -archs "$app/Contents/$binary")" = arm64
+        done
         bash .github/scripts/sign-macos-app.sh "$app" - flutter/macos/Runner/Release.entitlements
         bash .github/scripts/package-macos.sh "$app" "$out.dmg"
         ;;
