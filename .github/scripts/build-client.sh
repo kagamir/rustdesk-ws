@@ -55,6 +55,8 @@ case "$PLATFORM" in
         cp target/aarch64-linux-android/release/liblibrustdesk.so "$jni/librustdesk.so"
         cp "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" "$jni/"
         sed -i 's/org.gradle.jvmargs=-Xmx1024M/org.gradle.jvmargs=-Xmx2g/' flutter/android/gradle.properties
+        # Gradle 8.11 retries HTTP 429 for only 3s by default. Allow 62s, including Flutter's Gradle build.
+        export GRADLE_OPTS="${GRADLE_OPTS:-} -Dorg.gradle.workers.max=2 -Dorg.gradle.internal.repository.max.tentatives=6 -Dorg.gradle.internal.repository.initial.backoff=2000"
         (cd flutter && flutter build apk --release --target-platform android-arm64 --split-per-abi \
             --build-number="$((10000 + GITHUB_RUN_NUMBER))")
         mv flutter/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "$out.apk"
