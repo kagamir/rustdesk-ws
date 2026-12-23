@@ -3,6 +3,10 @@ set -euo pipefail
 mkdir -p dist
 out="dist/rustdesk-ws-$PLATFORM"
 
+if [[ "${GITHUB_REF_TYPE:-}" == tag ]]; then
+    export RUSTDESK_WS_TAG="$GITHUB_REF_NAME"
+fi
+
 case "$PLATFORM" in
     windows-x64)
         python build.py --portable --flutter --skip-portable-pack --hwcodec --vram
@@ -34,7 +38,8 @@ case "$PLATFORM" in
         # Runner.xcodeproj embeds the library from this fixed path.
         mkdir -p target/release
         cp "$rust/liblibrustdesk.dylib" target/release/
-        (cd flutter && FLUTTER_XCODE_ARCHS=arm64 FLUTTER_XCODE_ONLY_ACTIVE_ARCH=NO flutter build macos --release)
+        (cd flutter && FLUTTER_XCODE_ARCHS=arm64 FLUTTER_XCODE_ONLY_ACTIVE_ARCH=NO flutter build macos --release \
+            --dart-define="RUSTDESK_WS_TAG=${RUSTDESK_WS_TAG:-}")
         app=flutter/build/macos/Build/Products/Release/RustDesk.app
         cp "$rust/service" "$app/Contents/MacOS/"
         for binary in MacOS/RustDesk MacOS/service Frameworks/liblibrustdesk.dylib; do
@@ -58,6 +63,7 @@ case "$PLATFORM" in
         # Gradle 8.11 retries HTTP 429 for only 3s by default. Allow 62s, including Flutter's Gradle build.
         export GRADLE_OPTS="${GRADLE_OPTS:-} -Dorg.gradle.workers.max=2 -Dorg.gradle.internal.repository.max.tentatives=6 -Dorg.gradle.internal.repository.initial.backoff=2000"
         (cd flutter && flutter build apk --release --target-platform android-arm64 --split-per-abi \
+            --dart-define="RUSTDESK_WS_TAG=${RUSTDESK_WS_TAG:-}" \
             --build-number="$((10000 + GITHUB_RUN_NUMBER))")
         mv flutter/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "$out.apk"
         unzip -tq "$out.apk" lib/arm64-v8a/librustdesk.so

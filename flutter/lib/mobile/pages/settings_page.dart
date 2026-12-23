@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:flutter_hbb/utils/about_version.dart';
 import 'package:flutter_hbb/utils/service_policy.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_hbb/common/widgets/setting_widgets.dart';
@@ -1055,7 +1056,7 @@ class _SettingsState extends State<SettingsPage> with WidgetsBindingObserver {
                 onPressed: (context) async {
                   await launchUrl(Uri.parse(projectUrl));
                 },
-                title: Text('${translate('Version')}: $version'),
+                title: Text('${translate('Version')}: ${aboutVersion(version)}'),
                 value: Padding(
                   padding: EdgeInsets.symmetric(vertical: 8),
                   child: Text('kagamir/rustdesk-ws',
@@ -1195,7 +1196,7 @@ void showAbout(OverlayDialogManager dialogManager) {
     return CustomAlertDialog(
       title: Text(translate('About RustDesk')),
       content: Wrap(direction: Axis.vertical, spacing: 12, children: [
-        Text('Version: $version'),
+        Text('Version: ${aboutVersion(version)}'),
         InkWell(
             onTap: () async {
               await launchUrl(Uri.parse(projectUrl));
