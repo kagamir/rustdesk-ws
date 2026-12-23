@@ -75,7 +75,7 @@ use base::{
     config::keys,
     fs::JobType,
     message_proto::{option_message::BoolOption, *},
-    wss::connect_tcp,
+    wss::{connect_tcp, SessionRoute},
 };
 pub use helper::*;
 use scrap::{
@@ -431,7 +431,16 @@ impl Client {
         debug_assert!(peer == interface.get_id());
         interface.update_direct(None);
         interface.update_received(false);
-        match Self::_start(peer, key, token, conn_type, interface.clone()).await {
+        // A dial that started before the switch can still have pending peer
+        // sockets. Cancel that round instead of letting it finish negotiating.
+        let can_dial_peer = !base::wss::force_relay();
+        let result = tokio::select! {
+            res = Self::_start(peer, key, token, conn_type, interface.clone()) => res,
+            _ = SessionRoute::Peer.wait_until_blocked(), if can_dial_peer => {
+                bail!("Direct connection disallowed by relay policy");
+            }
+        };
+        match result {
             Err(err) => {
                 let err_str = err.to_string();
                 if err_str.starts_with("Failed") {
@@ -441,7 +450,7 @@ impl Client {
                 }
             }
             Ok(x) => {
-                if (x.0 .1 || matches!(x.0 .0, Stream::WebRTC(_))) && base::wss::force_relay() {
+                if SessionRoute::from_stream(&x.0 .0, !x.0 .1).blocked() {
                     bail!("Direct connection disallowed by relay policy");
                 }
                 // Set x.2 to true only in the connect() function to indicate that direct_failures needs to be updated; everywhere else it should be set to false.
@@ -5113,6 +5122,7 @@ pub enum Data {
 pub async fn confirm_insecure_connection(
     interface: &impl Interface,
     receiver: &mut UnboundedReceiver<Data>,
+    route: SessionRoute,
 ) -> bool {
     interface.msgbox(
         "insecure-connection-nocancel-hasclose",
@@ -5120,15 +5130,19 @@ pub async fn confirm_insecure_connection(
         "conn-e2ee-unavailable-tip",
         "",
     );
-    while let Some(data) = receiver.recv().await {
+    let blocked = route.wait_until_blocked();
+    tokio::pin!(blocked);
+    loop {
+        let data = tokio::select! {
+            _ = &mut blocked => return false,
+            data = receiver.recv() => data,
+        };
         match data {
-            Data::ContinueInsecureConnection => return true,
-            Data::RejectInsecureConnection => return false,
-            Data::Close => return false,
+            Some(Data::ContinueInsecureConnection) => return !route.blocked(),
+            Some(Data::RejectInsecureConnection | Data::Close) | None => return false,
             _ => {}
         }
     }
-    false
 }
 
 /// Keycode for key events.

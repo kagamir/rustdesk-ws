@@ -205,6 +205,7 @@ impl<T: InvokeUiSession> Remote<T> {
         .await
         {
             Ok(((mut peer, direct, pk, kcp, stream_type), (feedback, rendezvous_server))) => {
+                let route = base::wss::SessionRoute::from_stream(&peer, !direct);
                 self.handler
                     .connection_round_state
                     .lock()
@@ -239,7 +240,7 @@ impl<T: InvokeUiSession> Remote<T> {
                     .set_connection_type(is_secured, direct, stream_type); // flutter -> connection_ready
                 if !is_secured
                     && !crate::common::is_direct_ip_access(&self.handler.get_id())
-                    && !client::confirm_insecure_connection(&self.handler, &mut self.receiver).await
+                    && !client::confirm_insecure_connection(&self.handler, &mut self.receiver, route).await
                 {
                     self.send_close_reason(&mut peer, "").await;
                     if kcp.is_some() {
@@ -349,7 +350,7 @@ impl<T: InvokeUiSession> Remote<T> {
                             }
                         }
                         _ = status_timer.tick() => {
-                            if (direct || stream_type.starts_with("WebRTC")) && base::wss::force_relay() {
+                            if route.blocked() {
                                 self.handler.msgbox("error", "Connection Error", "Force traffic through relay", "");
                                 break;
                             }

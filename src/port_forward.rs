@@ -14,7 +14,7 @@ use hbb_common::{
     tokio_util::codec::{BytesCodec, Framed},
     ResultType, Stream,
 };
-use base::message_proto::*;
+use base::{message_proto::*, wss::SessionRoute};
 
 fn run_rdp(port: u16, name: &str) {
     std::process::Command::new("cmdkey")
@@ -179,9 +179,10 @@ async fn connect_and_login(
         Client::start(id, key, token, conn_type, interface.clone()).await?;
     let mut trust = crate::trusted_devices::client::Session::new(
         &interface.get_lch().read().unwrap(), stream.is_secured(), pk.as_deref())?;
+    let route = SessionRoute::from_stream(&stream, !direct);
     interface.update_direct(Some(direct));
     if !stream.is_secured() && !crate::common::is_direct_ip_access(id) {
-        if !confirm_insecure_connection(&interface, ui_receiver).await {
+        if !confirm_insecure_connection(&interface, ui_receiver, route).await {
             *close_port_forward = true;
             return Ok(None);
         }
@@ -192,12 +193,11 @@ async fn connect_and_login(
     let mut pending_login = None;
 
     let _keep_it = hc_connection(feedback, rendezvous_server, token).await;
-    let direct = direct || matches!(stream, Stream::WebRTC(_));
-    let relay_only = base::wss::wait_for_relay_only();
+    let relay_only = route.wait_until_blocked();
     tokio::pin!(relay_only);
     loop {
         tokio::select! {
-            _ = &mut relay_only, if direct => bail!("Relay required"),
+            _ = &mut relay_only => bail!("Relay required"),
             res = timeout(READ_TIMEOUT, stream.next()) => match res {
                 Err(_) => {
                     bail!("Timeout");
@@ -267,6 +267,9 @@ async fn connect_and_login(
                 }
             },
         }
+    }
+    if route.blocked() {
+        bail!("Relay required");
     }
     stream.set_raw();
     if !buffer.is_empty() {
@@ -435,9 +438,10 @@ async fn connect_and_login_mux(
         Client::start(id, key, token, conn_type, interface.clone()).await?;
     let mut trust = crate::trusted_devices::client::Session::new(
         &interface.get_lch().read().unwrap(), stream.is_secured(), pk.as_deref())?;
+    let route = SessionRoute::from_stream(&stream, !direct);
     interface.update_direct(Some(direct));
     if !stream.is_secured() && !crate::common::is_direct_ip_access(id) {
-        if !confirm_insecure_connection(&interface, ui_receiver).await {
+        if !confirm_insecure_connection(&interface, ui_receiver, route).await {
             *close_port_forward = true;
             return Ok(None);
         }
@@ -450,12 +454,11 @@ async fn connect_and_login_mux(
     let mut pending_login = None;
 
     let _keep_it = hc_connection(feedback, rendezvous_server, token).await;
-    let direct = direct || matches!(stream, Stream::WebRTC(_));
-    let relay_only = base::wss::wait_for_relay_only();
+    let relay_only = route.wait_until_blocked();
     tokio::pin!(relay_only);
     loop {
         tokio::select! {
-            _ = &mut relay_only, if direct => bail!("Relay required"),
+            _ = &mut relay_only => bail!("Relay required"),
             res = timeout(READ_TIMEOUT, stream.next()) => match res {
                 Err(_) => {
                     bail!("Timeout");
@@ -530,6 +533,9 @@ async fn connect_and_login_mux(
             },
         }
     }
+    if route.blocked() {
+        bail!("Relay required");
+    }
     Ok(Some(LoginOutcome {
         direct,
         stream,
@@ -553,6 +559,10 @@ fn run_legacy(
     let kcp = outcome.kcp;
     tokio::spawn(async move {
         let _kcp = kcp;
+        if SessionRoute::from_stream(&stream, !direct).blocked() {
+            interface.on_establish_connection_error("Relay required".to_owned());
+            return;
+        }
         stream.set_raw();
         if !prebuf.is_empty() {
             allow_err!(stream.send_bytes(prebuf.into()).await);
@@ -622,11 +632,11 @@ async fn run_forward(
     log::info!("new port forwarding connection started");
     let mut forward = forward;
     let mut stream = stream;
-    let relay_only = base::wss::wait_for_relay_only();
+    let relay_only = SessionRoute::from_stream(&stream, !direct).wait_until_blocked();
     tokio::pin!(relay_only);
     loop {
         tokio::select! {
-            _ = &mut relay_only, if direct => bail!("Relay required"),
+            _ = &mut relay_only => bail!("Relay required"),
             res = forward.next() => {
                 if let Some(Ok(bytes)) = res {
                     allow_err!(stream.send_bytes(bytes.into()).await);
@@ -752,15 +762,63 @@ mod login_tests {
         assert!(result.unwrap_err().to_string().contains("Relay required"));
         drop((app, peer));
 
-        let ui = window();
         let id = target.to_string();
-        ui.lc.write().unwrap().initialize(
-            id.clone(), ConnType::PORT_FORWARD, None, false, None, None, None, "",
-        );
-        assert!(ui.is_force_relay());
-        let result = Client::start(&id, "", "", ConnType::PORT_FORWARD, ui).await;
-        assert!(result.err().unwrap().to_string().contains("relay policy"));
+        for kind in [
+            ConnType::DEFAULT_CONN, ConnType::FILE_TRANSFER, ConnType::PORT_FORWARD,
+            ConnType::RDP, ConnType::TERMINAL, ConnType::VIEW_CAMERA,
+        ] {
+            let ui = window();
+            ui.lc.write().unwrap().initialize(
+                id.clone(), kind, None, false, None, None, None, "",
+            );
+            assert!(ui.is_force_relay(), "{kind:?}");
+            let result = Client::start(&id, "", "", kind, ui).await;
+            assert!(result.err().unwrap().to_string().contains("relay policy"), "{kind:?}");
+        }
         assert!(timeout(100, listener.accept()).await.is_err());
+
+        {
+            let mut options = OVERWRITE_SETTINGS.write().unwrap();
+            options.insert(OPTION_ALLOW_WEBSOCKET.into(), "Y".into());
+            options.insert(OPTION_CUSTOM_RENDEZVOUS_SERVER.into(), String::new());
+        }
+        let ui = window();
+        let id = "123456789@localhost";
+        ui.lc.write().unwrap().initialize(
+            id.into(), ConnType::TERMINAL, None, false, None, None, None, "",
+        );
+        let result = Client::start(id, "", "", ConnType::TERMINAL, ui).await;
+        assert!(result.err().unwrap().to_string().contains("ID server for WSS relay"));
+    }
+
+    #[tokio::test]
+    #[ignore = "requires isolated RustDesk settings"]
+    async fn relay_policy_rechecks_open_tunnels_before_reuse() {
+        use base::config::keys::*;
+        use hbb_common::config::OVERWRITE_SETTINGS;
+
+        let (peer, _peer_end) = loopback().await;
+        let (relay, _relay_end) = loopback().await;
+        let peer_tunnel = Tunnel::new();
+        let relay_tunnel = Tunnel::new();
+        let direct = peer_tunnel.set_muxed(peer, None, window(), true);
+        let native = relay_tunnel.set_muxed(relay, None, window(), false);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let a = TcpStream::connect(addr).await.unwrap();
+        let b = TcpStream::connect(addr).await.unwrap();
+        let c = TcpStream::connect(addr).await.unwrap();
+        // No yield between changing policy and opening a channel: the old
+        // tunnel is still alive when the listener accepts the next socket.
+        {
+            let mut options = OVERWRITE_SETTINGS.write().unwrap();
+            options.insert(OPTION_ALLOW_WEBSOCKET.into(), "N".into());
+            options.insert(OPTION_FORCE_RELAY_ONLY.into(), "Y".into());
+        }
+        assert!(direct.open("localhost", 22, a, vec![]).is_err());
+        native.open("localhost", 22, b, vec![]).unwrap();
+        OVERWRITE_SETTINGS.write().unwrap().insert(OPTION_ALLOW_WEBSOCKET.into(), "Y".into());
+        assert!(native.open("localhost", 22, c, vec![]).is_err());
     }
 
     async fn login_at(peer: &mut Stream) -> LoginRequest {

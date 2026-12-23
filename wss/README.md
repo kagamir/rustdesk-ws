@@ -103,7 +103,7 @@ caddy run --config wss/Caddyfile
 | API 服务器 | 留空，开源服务端无需 HTTP API |
 | Key | 上一步读取的服务器公钥 |
 | 使用 WebSocket | 开启 |
-| 强制流量中继 | 默认关闭，开启后只允许经中继建立远控会话 |
+| 强制流量中继 | 默认关闭，开启后远程桌面、文件传输、端口转发、RDP、终端和摄像头都必须走中继 |
 | TLS 证书指纹 | 默认留空，使用自签名证书时填写服务器叶证书的 SHA-256 指纹 |
 | 允许回退到不安全的 TLS 连接 | 关闭，开启时私有 WSS 会拒绝连接 |
 
@@ -119,7 +119,11 @@ caddy run --config wss/Caddyfile
 
 开启 WebSocket 后，按 ID 连接使用 WSS 中继。关闭后使用原生协议，未填写 API 地址时仍可根据自建 ID 服务器推导自建 API 地址。域名检查无法判断任意 IP、DNS 别名或第三方代理最终转发到哪台服务器。仓库外的 Web 会话引擎不受本项目控制。
 
-局域网发现与被控端的直接 IP 访问默认关闭。需要局域网发现时，在安全设置中取消「拒绝局域网发现」。开启「强制流量中继」后，控制端和被控端都禁止 IP 或域名直连、局域网发现、网络唤醒、TCP 和 UDP 打洞、IPv6 P2P 及 WebRTC。中继失败会返回连接错误，不会回退直连。开启后已有的直连会话会在下一次状态检查时断开，需要重新连接。设备注册和在线查询继续通过 ID 服务器，显式配置的自建 HTTP API 仍独立访问。
+局域网发现与被控端的直接 IP 访问默认关闭。需要局域网发现时，在安全设置中取消「拒绝局域网发现」。开启「强制流量中继」后，控制端和被控端都禁止 IP 或域名直连、局域网发现、网络唤醒、TCP 和 UDP 打洞、IPv6 P2P 及 WebRTC。中继失败会返回连接错误，不会回退直连。设备注册和在线查询继续通过 ID 服务器，显式配置的自建 HTTP API 仍独立访问。
+
+同时开启「使用 WebSocket」和「强制流量中继」时，所有原生会话都必须经 WSS 中继。请先配置本机 ID 服务器，即使输入跨服务器 ID 也需要此配置。关闭 WebSocket 时仍可使用原生 TCP 中继。切换设置后，不符合要求的会话会在下一次状态检查时断开，需要重新连接。新转发请求不能复用不符合要求的旧隧道。
+
+普通端口转发和多路复用转发遵循相同规则。中继覆盖两台 RustDesk 设备之间的链路。被控端仍需通过 TCP 访问指定服务。若服务就在被控机上，可将目标填为 `127.0.0.1`，这段连接只经过本机回环接口。
 
 ### 自签名证书
 
@@ -160,4 +164,5 @@ cargo test --locked -p base --lib
 ```sh
 cargo test --locked --lib --features linux-pkg-config -- --ignored --exact common::tests::no_transport_dials_the_official_services
 cargo test --locked --lib --features linux-pkg-config -- --ignored --exact port_forward::login_tests::relay_policy_cuts_off_direct_forwarding_and_blocks_new_dials
+cargo test --locked --lib --features linux-pkg-config -- --ignored --exact port_forward::login_tests::relay_policy_rechecks_open_tunnels_before_reuse
 ```

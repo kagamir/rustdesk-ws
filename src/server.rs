@@ -221,7 +221,7 @@ pub async fn create_tcp_connection(
     meta: ConnectionMeta,
 ) -> ResultType<()> {
     // Reject direct accepts already in flight when the policy changed.
-    if !meta.via_relay && base::wss::force_relay() {
+    if base::wss::SessionRoute::from_stream(&stream, meta.via_relay).blocked() {
         bail!("Direct connection disallowed by relay policy");
     }
     let mut stream = stream;

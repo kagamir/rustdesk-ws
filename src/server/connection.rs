@@ -386,6 +386,7 @@ pub struct Connection<'a> {
     inner: ConnInner,
     display_idx: usize,
     stream: &'a mut Stream,
+    route: base::wss::SessionRoute,
     server: super::ServerPtrWeak,
     hash: Hash,
     read_jobs: Vec<fs::TransferJob>,
@@ -593,6 +594,10 @@ impl Connection<'_> {
             is_kcp,
             via_relay,
         } = meta;
+        let route = base::wss::SessionRoute::from_stream(stream, via_relay);
+        if route.blocked() {
+            return (None, Some(unauthorized));
+        }
         // Android is not supported yet, so we always set control_permissions to None.
         #[cfg(target_os = "android")]
         let control_permissions = None;
@@ -634,6 +639,7 @@ impl Connection<'_> {
             // with the primary index returned with the refreshed display snapshot.
             display_idx: 0,
             stream,
+            route,
             server,
             hash,
             read_jobs: Vec::new(),
@@ -1273,7 +1279,7 @@ impl Connection<'_> {
                     }
                 }
                 _ = second_timer.tick() => {
-                    if !via_relay && base::wss::force_relay() {
+                    if conn.route.blocked() {
                         conn.port_forward_socket = None;
                         conn.on_close("Relay required", true).await;
                         break;
@@ -1348,7 +1354,7 @@ impl Connection<'_> {
             }
         }
         video_service::notify_video_frame_fetched_by_conn_id(id, None);
-        if let Err(err) = conn.try_port_forward_loop(&mut rx_from_cm, via_relay).await {
+        if let Err(err) = conn.try_port_forward_loop(&mut rx_from_cm).await {
             conn.on_close(&err.to_string(), false).await;
             raii::AuthedConnID::check_remove_session(conn.inner.id(), conn.session_key());
         }
@@ -1469,18 +1475,17 @@ impl Connection<'_> {
     async fn try_port_forward_loop(
         &mut self,
         rx_from_cm: &mut mpsc::UnboundedReceiver<Data>,
-        via_relay: bool,
     ) -> ResultType<()> {
         let mut last_recv_time = Instant::now();
         if let Some(mut forward) = self.port_forward_socket.take() {
             log::info!("Running port forwarding loop");
             self.stream.set_raw();
             let mut hbbs_rx = crate::hbbs_http::sync::signal_receiver();
-            let relay_only = base::wss::wait_for_relay_only();
+            let relay_only = self.route.wait_until_blocked();
             tokio::pin!(relay_only);
             loop {
                 tokio::select! {
-                    _ = &mut relay_only, if !via_relay => bail!("Relay required"),
+                    _ = &mut relay_only => bail!("Relay required"),
                     Some(data) = rx_from_cm.recv() => {
                         match data {
                             ipc::Data::Close => {
@@ -2028,6 +2033,10 @@ impl Connection<'_> {
         if !self.check_trusted_device().await {
             return false;
         }
+        // Permission prompts may have outlived the route on which login began.
+        if self.route.blocked() {
+            return false;
+        }
         if let Some(keep_alive) = self.prepare_terminal_login_for_authorization().await {
             return keep_alive;
         }
@@ -2039,6 +2048,10 @@ impl Connection<'_> {
             return false;
         }
         if !self.check_trusted_device().await {
+            return false;
+        }
+        if self.route.blocked() {
+            self.port_forward_socket = None;
             return false;
         }
         self.lr.trusted_device_v2_token.clear();
@@ -2575,7 +2588,8 @@ impl Connection<'_> {
             return;
         };
         mux.handle(ch, || {
-            Self::permission(keys::OPTION_ENABLE_TUNNEL, &self.control_permissions)
+            !self.route.blocked()
+                && Self::permission(keys::OPTION_ENABLE_TUNNEL, &self.control_permissions)
         });
     }
 

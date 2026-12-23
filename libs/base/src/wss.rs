@@ -25,11 +25,39 @@ pub fn force_relay() -> bool {
     Config::get_bool_option(OPTION_FORCE_RELAY_ONLY)
 }
 
-/// For raw forwarders without a periodic status tick. Keep this future pinned
-/// across reads and writes so continuous traffic cannot postpone the check.
-pub async fn wait_for_relay_only() {
-    while !force_relay() {
-        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+#[derive(Clone, Copy)]
+pub enum SessionRoute {
+    Peer,
+    NativeRelay,
+    WebSocketRelay,
+}
+
+impl SessionRoute {
+    pub fn from_stream(stream: &Stream, via_relay: bool) -> Self {
+        // A TURN pair can report direct=false. Only a RustDesk relay qualifies.
+        match (via_relay, stream) {
+            (true, Stream::WebSocket(_)) if enabled() => Self::WebSocketRelay,
+            (true, Stream::Tcp(_)) => Self::NativeRelay,
+            _ => Self::Peer,
+        }
+    }
+
+    pub fn blocked(self) -> bool {
+        match self {
+            Self::Peer => force_relay(),
+            Self::NativeRelay => force_relay() && config::use_ws(),
+            Self::WebSocketRelay => false,
+        }
+    }
+
+    /// Pin across reads and writes so traffic cannot postpone the check.
+    pub async fn wait_until_blocked(self) {
+        if matches!(self, Self::WebSocketRelay) {
+            return std::future::pending().await;
+        }
+        while !self.blocked() {
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        }
     }
 }
 
@@ -102,6 +130,11 @@ async fn connect(target: &str, service: Service, ms_timeout: u64) -> ResultType<
         bail!("Configure a self-hosted server");
     }
     if !enabled() {
+        // A cross-server ID can supply a target even without a local ID server.
+        // In that case the legacy connector could choose plaintext WebSocket.
+        if config::use_ws() && force_relay() {
+            bail!("Configure a self-hosted ID server for WSS relay");
+        }
         return socket_client::connect_tcp(target, ms_timeout).await;
     }
     if config::allow_insecure_tls_fallback() {

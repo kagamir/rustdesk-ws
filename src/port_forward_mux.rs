@@ -479,6 +479,7 @@ mod tunnel {
             let (data_tx, data_rx) = mpsc::channel(DATA_QUEUE_FRAMES);
             let (control_tx, control_rx) = mpsc::unbounded_channel();
             let handle = Arc::new(TunnelHandle {
+                route: base::wss::SessionRoute::from_stream(&stream, !direct),
                 sink: FrameSink::Queued { data: data_tx, control: control_tx },
                 channels: Mutex::new(HashMap::new()),
                 next_id: AtomicI32::new(1),
@@ -499,7 +500,6 @@ mod tunnel {
                 interface,
                 state,
                 self.lifetime.subscribe(),
-                direct,
             ));
             handle
         }
@@ -521,6 +521,7 @@ mod tunnel {
     }
 
     pub struct TunnelHandle {
+        route: base::wss::SessionRoute,
         sink: FrameSink,
         channels: Mutex<HashMap<i32, ChannelEntry>>,
         next_id: AtomicI32,
@@ -542,6 +543,10 @@ mod tunnel {
             socket: TcpStream,
             prebuf: Vec<u8>,
         ) -> ResultType<()> {
+            // A new local connection can arrive before the old tunnel's next tick.
+            if self.route.blocked() {
+                hbb_common::bail!("Relay required");
+            }
             if self.sink.is_closed() {
                 hbb_common::bail!("port forward tunnel is gone");
             }
@@ -706,13 +711,12 @@ mod tunnel {
         interface: impl Interface,
         state: watch::Sender<TunnelState>,
         mut lifetime: watch::Receiver<()>,
-        direct: bool,
     ) {
-        let relay_only = base::wss::wait_for_relay_only();
+        let relay_only = handle.route.wait_until_blocked();
         tokio::pin!(relay_only);
         let err = loop {
             tokio::select! {
-                _ = &mut relay_only, if direct => break "relay required".to_owned(),
+                _ = &mut relay_only => break "relay required".to_owned(),
                 Some(msg) = control_rx.recv() => {
                     if let Err(e) = stream.send(&msg).await {
                         break format!("send failed: {}", e);
