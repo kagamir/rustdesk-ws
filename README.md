@@ -11,6 +11,8 @@
 > [!NOTE]
 > **rustdesk-ws** · [客户端下载与服务端下载](https://github.com/kagamir/rustdesk-ws/releases) · [WSS 部署指南](wss/README.md) · [项目发布流程](.github/workflows/release.yml)
 >
+> [@kagamir](https://github.com/kagamir) 自 2026-12-21 起修改了 RustDesk 客户端和服务端。本修改版按 [GNU AGPLv3](LICENCE) 发布。查看[修改记录与对应源码](MODIFICATIONS.md)。
+>
 > 本分支只支持自建服务器。未配置 ID 服务器时不会注册，任何模式都不会回退到官方服务。开启 WebSocket 后，ID 服务器可直接填 `rd.example.com:8443`，省略端口默认使用 443。下方上游下载链接不包含本仓库的改动。
 
 > [!Caution]
