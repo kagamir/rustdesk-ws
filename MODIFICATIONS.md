@@ -9,7 +9,7 @@
 | 组件 | 上游版本与提交 | 本项目如何修改 |
 | --- | --- | --- |
 | RustDesk 客户端 | 1.5.5 · [0d0ed8b](https://github.com/rustdesk/rustdesk/tree/0d0ed8b3ebaffb79f996c24dd583f84fc1c8ce37) | 在上游源码基础上修改原生客户端、设置界面和构建流程。 |
-| RustDesk Server | 1.1.17 · [691a45e](https://github.com/rustdesk/rustdesk-server/tree/691a45e851f68fd7144d5936990a7f7eab9278b4) | [服务端准备脚本](wss/prepare-server.sh) 检出上游源码，应用 [hbbs.patch](wss/hbbs.patch)，并加入 [WSS 注册模块](wss/ws_registration.rs)。后续开发版还加入了[命令行版本显示模块](src/cli_version.rs)。 |
+| RustDesk Server | 1.1.17 · [691a45e](https://github.com/rustdesk/rustdesk-server/tree/691a45e851f68fd7144d5936990a7f7eab9278b4) | [服务端准备脚本](wss/prepare-server.sh) 检出上游源码，应用 [hbbs.patch](wss/hbbs.patch)，并加入 [WSS 注册模块](wss/ws_registration.rs)。自 `v0.0.9` 起还加入了[命令行版本显示模块](src/cli_version.rs)。 |
 | 客户端 hbb_common | [4aa4ed2](https://github.com/rustdesk/hbb_common/tree/4aa4ed26519b15ede45ca3fa5b955c687b4cd3ae) | [客户端准备脚本](wss/prepare-client.sh) 应用[自建服务限制](wss/self-hosted.patch)和 [WSS 连接补丁](wss/hbb_common.patch)。 |
 | 服务端 hbb_common | [69cea8d](https://github.com/rustdesk/hbb_common/tree/69cea8dafee147848ae88702029f4bf7df7224c3) | 服务端准备脚本对该版本应用[自建服务限制](wss/self-hosted.patch)。 |
 
@@ -17,17 +17,15 @@
 
 日期按 Git 提交时间（UTC+8）计算。标签链接指向该版本的源码，提交链接可查看具体差异。
 
-### v0.0.8 之后，尚未发布
-
-- **2026-12-23**　原生客户端对远程桌面、文件传输、端口转发、RDP、终端和摄像头统一检查中继策略。切换设置后，旧直连隧道不能承接新的转发请求。同时开启 WebSocket 与强制中继时，缺少本机 ID 服务器配置会拒绝连接，避免使用明文 WS。
-- **2026-12-23**　桌面端和移动端的「设置 → 关于」新增「获取源代码」按钮，打开本项目对应版本的 GitHub 源码页。发布版使用原始 Git 标签，开发版使用构建时的提交号，两者都缺失时打开 `master`。
-- **2026-12-23**　[e97af08](https://github.com/kagamir/rustdesk-ws/commit/e97af0856c19b28152ea49c7d8476f9c4f447fc5)　桌面端和移动端的「设置 → 关于」以 `上游版本号-本项目版本号` 显示版本。没有构建标签时，项目版本显示为 `dev`。
-- **2026-12-23**　[fceea8f](https://github.com/kagamir/rustdesk-ws/commit/fceea8f8dbae2bc2d91f31ea3660ec683e252543)　桌面客户端、Windows 便携版、`hbbs` 和 `hbbr` 的 `--version` 使用相同格式。保留各自的上游版本，协议和安装包的内部版本号保持不变。
-
 ### 已有标签
 
 | 标签源码 | 修改日期 | 修改内容与提交 |
 | --- | --- | --- |
+| [v0.0.9](https://github.com/kagamir/rustdesk-ws/tree/v0.0.9) | 2026-12-23 | [dc08ba1](https://github.com/kagamir/rustdesk-ws/commit/dc08ba1c8a65bde4db83c22f8d7e7ccfde6869c0) 原生客户端对远程桌面、文件传输、端口转发、RDP、终端和摄像头统一检查中继策略。切换设置后，旧直连隧道不能承接新的转发请求。同时开启 WebSocket 与强制中继时，缺少本机 ID 服务器配置会拒绝连接，避免使用明文 WS。 |
+| [v0.0.9](https://github.com/kagamir/rustdesk-ws/tree/v0.0.9) | 2026-12-23 | [00ea177](https://github.com/kagamir/rustdesk-ws/commit/00ea1772bd044d8951ae75122eea68fc116b82e3) 桌面端和移动端的「设置 → 关于」新增「获取源代码」按钮，打开本项目对应版本的 GitHub 源码页。发布版使用原始 Git 标签，开发版使用构建时的提交号，两者都缺失时打开 `master`。 |
+| [v0.0.9](https://github.com/kagamir/rustdesk-ws/tree/v0.0.9) | 2026-12-23 | [4d7c1ad](https://github.com/kagamir/rustdesk-ws/commit/4d7c1ad4eceb390a86e45a525f87d85dfc3d9785) 新增修改声明、逐版变更记录和获取对应源码的步骤，并在 README 中提供入口。 |
+| [v0.0.9](https://github.com/kagamir/rustdesk-ws/tree/v0.0.9) | 2026-12-23 | [fceea8f](https://github.com/kagamir/rustdesk-ws/commit/fceea8f8dbae2bc2d91f31ea3660ec683e252543) 桌面客户端、Windows 便携版、`hbbs` 和 `hbbr` 的 `--version` 与「关于」页面使用相同的版本格式。保留各自的上游版本，协议和安装包的内部版本号保持不变。 |
+| [v0.0.9](https://github.com/kagamir/rustdesk-ws/tree/v0.0.9) | 2026-12-23 | [e97af08](https://github.com/kagamir/rustdesk-ws/commit/e97af0856c19b28152ea49c7d8476f9c4f447fc5) 桌面端和移动端的「设置 → 关于」以 `上游版本号-本项目版本号` 显示版本。没有构建标签时，项目版本显示为 `dev`。 |
 | [v0.0.8](https://github.com/kagamir/rustdesk-ws/tree/v0.0.8) | 2026-12-23 | [b308129](https://github.com/kagamir/rustdesk-ws/commit/b30812982e888ac881805508a1e43d7a4ec07e90) 调整 macOS 本地签名，修复系统拒绝加载 FlutterMacOS 框架导致的启动崩溃。 |
 | [v0.0.8](https://github.com/kagamir/rustdesk-ws/tree/v0.0.8) | 2026-12-22 | [5c7eab0](https://github.com/kagamir/rustdesk-ws/commit/5c7eab0488ccaf9d8fb1c074ebaff7444ec808f7) 限制 Android 构建的 Gradle 并发数，遇到 Maven Central 限流时延迟重试。 |
 | [v0.0.7](https://github.com/kagamir/rustdesk-ws/tree/v0.0.7) | 2026-12-22 | [813b749](https://github.com/kagamir/rustdesk-ws/commit/813b7499d5e3f944778eec6f12449b3a26a5f4c6) 在 Intel Mac 上交叉编译 Apple Silicon 客户端，检查应用和 FFmpeg 的目标架构。 |
@@ -42,12 +40,12 @@
 
 请按所用安装包或镜像的 Git 标签选择源码。开发构建请使用构建时的完整提交号。`hbb_common` 是 Git 子模块，服务端源码由脚本另行检出，仅下载 GitHub 自动生成的源码压缩包会缺少这些内容。
 
-以下命令以 `v0.0.8` 为例。在空目录中运行，其他版本只需替换 `rev` 的值。
+以下命令以 `v0.0.9` 为例。在空目录中运行，其他版本只需替换 `rev` 的值。
 
 ```sh
 (
     set -eu
-    rev=v0.0.8
+    rev=v0.0.9
     git init rustdesk-ws
     cd rustdesk-ws
     git remote add origin https://github.com/kagamir/rustdesk-ws.git
