@@ -660,13 +660,19 @@ def stage_libdrmtap_into_deb(so_path):
     system2(f'ln -sf "{so_basename}" tmpdeb/usr/lib/rustdesk/libdrmtap.so.0')
 
 
-def flutter_release(target):
+def flutter_release(target, **env):
     tag = os.environ.get('RUSTDESK_WS_TAG')
-    if not tag:
-        return system2(f'flutter build {target} --release')
+    commit = os.environ.get('RUSTDESK_WS_COMMIT')
+    if not tag and not commit and (Path(REPO_ROOT) / '.git').exists():
+        commit = subprocess.check_output(
+            ['git', 'rev-parse', 'HEAD'], cwd=REPO_ROOT, universal_newlines=True).strip()
     flutter = 'flutter.bat' if windows else 'flutter'
-    subprocess.run([flutter, 'build', target, '--release',
-                    f'--dart-define=RUSTDESK_WS_TAG={tag}'], check=True)
+    cmd = [flutter, 'build', target, '--release']
+    if tag:
+        cmd.append(f'--dart-define=RUSTDESK_WS_TAG={tag}')
+    elif commit:
+        cmd.append(f'--dart-define=RUSTDESK_WS_COMMIT={commit}')
+    subprocess.run(cmd, env={**os.environ, **env}, check=True)
 
 
 def build_flutter_deb(version, features):
@@ -852,8 +858,7 @@ def build_flutter_dmg(version, features):
     # so the universal-by-default ARCHS_STANDARD doesn't try to link a missing slice.
     # FLUTTER_XCODE_* env vars are forwarded to xcodebuild as build settings.
     mac_arch = 'arm64' if platform.machine().lower() in ('arm64', 'aarch64') else 'x86_64'
-    system2(
-        f'FLUTTER_XCODE_ARCHS={mac_arch} FLUTTER_XCODE_ONLY_ACTIVE_ARCH=YES flutter build macos --release')
+    flutter_release('macos', FLUTTER_XCODE_ARCHS=mac_arch, FLUTTER_XCODE_ONLY_ACTIVE_ARCH='YES')
     system2('cp -rf ../target/release/service ./build/macos/Build/Products/Release/RustDesk.app/Contents/MacOS/')
     '''
     system2(
@@ -868,7 +873,7 @@ def build_flutter_arch_manjaro(version, features):
         system2(f'cargo build --locked --features {features} --lib --release')
     ffi_bindgen_function_refactor()
     os.chdir('flutter')
-    system2('flutter build linux --release')
+    flutter_release('linux')
     system2(f'strip {flutter_build_dir}/lib/librustdesk.so')
     # PKGBUILD installs the library from third_party/libdrmtap/build-pkg.
     if 'drm' in features.split(','):

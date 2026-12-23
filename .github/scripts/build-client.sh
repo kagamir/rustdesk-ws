@@ -6,6 +6,10 @@ out="dist/rustdesk-ws-$PLATFORM"
 if [[ "${GITHUB_REF_TYPE:-}" == tag ]]; then
     export RUSTDESK_WS_TAG="$GITHUB_REF_NAME"
 fi
+if [[ -z "${RUSTDESK_WS_TAG:-}" && -z "${RUSTDESK_WS_COMMIT:-}" && -e .git ]]; then
+    export RUSTDESK_WS_COMMIT
+    RUSTDESK_WS_COMMIT=$(git rev-parse HEAD)
+fi
 
 case "$PLATFORM" in
     windows-x64)
@@ -39,7 +43,8 @@ case "$PLATFORM" in
         mkdir -p target/release
         cp "$rust/liblibrustdesk.dylib" target/release/
         (cd flutter && FLUTTER_XCODE_ARCHS=arm64 FLUTTER_XCODE_ONLY_ACTIVE_ARCH=NO flutter build macos --release \
-            --dart-define="RUSTDESK_WS_TAG=${RUSTDESK_WS_TAG:-}")
+            --dart-define="RUSTDESK_WS_TAG=${RUSTDESK_WS_TAG:-}" \
+            --dart-define="RUSTDESK_WS_COMMIT=${RUSTDESK_WS_COMMIT:-}")
         app=flutter/build/macos/Build/Products/Release/RustDesk.app
         cp "$rust/service" "$app/Contents/MacOS/"
         for binary in MacOS/RustDesk MacOS/service Frameworks/liblibrustdesk.dylib; do
@@ -64,6 +69,7 @@ case "$PLATFORM" in
         export GRADLE_OPTS="${GRADLE_OPTS:-} -Dorg.gradle.workers.max=2 -Dorg.gradle.internal.repository.max.tentatives=6 -Dorg.gradle.internal.repository.initial.backoff=2000"
         (cd flutter && flutter build apk --release --target-platform android-arm64 --split-per-abi \
             --dart-define="RUSTDESK_WS_TAG=${RUSTDESK_WS_TAG:-}" \
+            --dart-define="RUSTDESK_WS_COMMIT=${RUSTDESK_WS_COMMIT:-}" \
             --build-number="$((10000 + GITHUB_RUN_NUMBER))")
         mv flutter/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "$out.apk"
         unzip -tq "$out.apk" lib/arm64-v8a/librustdesk.so

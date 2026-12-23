@@ -839,5 +839,6 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("TLS certificate fingerprint", ""),
         ("wss-fingerprint-tip", ""),
         ("invalid-wss-fingerprint", ""),
+        ("Get source code", "सोर्स कोड प्राप्त करें"),
     ].iter().cloned().collect();
 }

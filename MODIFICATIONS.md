@@ -19,6 +19,7 @@
 
 ### v0.0.8 之后，尚未发布
 
+- **2026-12-23**　桌面端和移动端的「设置 → 关于」新增「获取源代码」按钮，打开本项目对应版本的 GitHub 源码页。发布版使用原始 Git 标签，开发版使用构建时的提交号，两者都缺失时打开 `master`。
 - **2026-12-23**　[e97af08](https://github.com/kagamir/rustdesk-ws/commit/e97af0856c19b28152ea49c7d8476f9c4f447fc5)　桌面端和移动端的「设置 → 关于」以 `上游版本号-本项目版本号` 显示版本。没有构建标签时，项目版本显示为 `dev`。
 - **2026-12-23**　[fceea8f](https://github.com/kagamir/rustdesk-ws/commit/fceea8f8dbae2bc2d91f31ea3660ec683e252543)　桌面客户端、Windows 便携版、`hbbs` 和 `hbbr` 的 `--version` 使用相同格式。保留各自的上游版本，协议和安装包的内部版本号保持不变。
 

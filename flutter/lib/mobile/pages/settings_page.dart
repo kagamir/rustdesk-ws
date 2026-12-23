@@ -1066,6 +1066,11 @@ class _SettingsState extends State<SettingsPage> with WidgetsBindingObserver {
                 ),
                 leading: Icon(Icons.info)),
             SettingsTile(
+                onPressed: (_) => openSourceCode(),
+                title: Text(translate('Get source code')),
+                leading: const Icon(Icons.code),
+                trailing: const Icon(Icons.open_in_new, size: 18)),
+            SettingsTile(
                 title: Text(translate("Build Date")),
                 value: Padding(
                   padding: EdgeInsets.symmetric(vertical: 8),
@@ -1197,6 +1202,7 @@ void showAbout(OverlayDialogManager dialogManager) {
       title: Text(translate('About RustDesk')),
       content: Wrap(direction: Axis.vertical, spacing: 12, children: [
         Text('Version: ${aboutVersion(version)}'),
+        sourceCodeButton(),
         InkWell(
             onTap: () async {
               await launchUrl(Uri.parse(projectUrl));

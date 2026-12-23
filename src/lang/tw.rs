@@ -839,5 +839,6 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("TLS certificate fingerprint", "TLS 憑證指紋"),
         ("wss-fingerprint-tip", "自架 WSS 可填寫從可信來源取得的伺服器憑證 SHA-256 指紋。ID 伺服器和中繼伺服器都必須相符。留空時使用一般憑證驗證。"),
         ("invalid-wss-fingerprint", "請輸入 64 位十六進位字元，可用冒號分隔每兩個字元。"),
+        ("Get source code", "取得原始碼"),
     ].iter().cloned().collect();
 }

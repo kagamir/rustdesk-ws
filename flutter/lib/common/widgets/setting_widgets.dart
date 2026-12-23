@@ -4,7 +4,25 @@ import 'package:flutter/services.dart';
 import 'package:flutter_hbb/common.dart';
 import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
+import 'package:flutter_hbb/utils/about_version.dart';
 import 'package:get/get.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+Future<void> openSourceCode() async {
+  final uri = aboutSourceUri();
+  try {
+    if (await launchUrl(uri, mode: LaunchMode.externalApplication)) return;
+  } catch (error) {
+    debugPrint('Failed to open $uri: $error');
+  }
+  showToast('${translate("Failed")}\n$uri');
+}
+
+Widget sourceCodeButton() => OutlinedButton.icon(
+      onPressed: openSourceCode,
+      icon: const Icon(Icons.code, size: 18),
+      label: Text(translate('Get source code')),
+    );
 
 customImageQualityWidget(
     {required double initQuality,
