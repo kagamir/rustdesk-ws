@@ -29,9 +29,23 @@ if [[ -f "$service_path" ]]; then
   codesign "${sign_args[@]}" "$service_path"
 fi
 
+# Only the GUI loads bundled frameworks. Ad-hoc signatures have no Team ID
+# for hardened runtime library validation, so dyld rejects them at launch.
+if [[ "$identity" == "-" ]]; then
+  sign_args=(--force --sign -)
+fi
 codesign "${sign_args[@]}" --generate-entitlement-der \
   --entitlements "$entitlements" "$app_path"
 codesign --verify --deep --strict --verbose=2 "$app_path"
+
+# Static verification alone passes even when dyld will reject FlutterMacOS.
+if [[ "$identity" == "-" ]]; then
+  signature=$(codesign -dv --verbose=4 "$app_path" 2>&1)
+  if grep -Eq '^CodeDirectory .*flags=.*runtime' <<<"$signature"; then
+    echo "Ad-hoc app cannot load bundled frameworks with hardened runtime" >&2
+    exit 1
+  fi
+fi
 
 actual_entitlements=$(codesign -d --entitlements :- "$app_path" 2>/dev/null)
 audio_input=$(plutil -extract 'com\.apple\.security\.device\.audio-input' raw - \
