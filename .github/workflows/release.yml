@@ -274,6 +274,8 @@ jobs:
         with:
           toolchain: stable
       - name: Build patched hbbs and hbbr
+        env:
+          RUSTDESK_WS_TAG: ${{ github.ref_name }}
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential pkg-config libssl-dev libsqlite3-dev

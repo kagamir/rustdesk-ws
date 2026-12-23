@@ -19,6 +19,7 @@ git -C "$work" submodule update --init --depth=1 libs/hbb_common
 git -C "$work/libs/hbb_common" apply "$here/self-hosted.patch"
 git -C "$work" apply --check "$here/hbbs.patch"
 git -C "$work" apply "$here/hbbs.patch"
+cp "$here/../src/cli_version.rs" "$work/src/"
 mkdir -p "$work/src/rendezvous_server"
 cp "$here/ws_registration.rs" "$work/src/rendezvous_server/"
 mv "$work" "$dest"

@@ -7,6 +7,14 @@ use librustdesk::*;
 
 #[cfg(any(target_os = "android", target_os = "ios", feature = "flutter"))]
 fn main() {
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "--version")
+    {
+        core_main::print_version();
+        return;
+    }
     if !common::global_init() {
         eprintln!("Global initialization failed.");
         return;

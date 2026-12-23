@@ -364,7 +364,7 @@ index d422c3c..080579c 100644
          bind_addr,
          port,
 diff --git a/src/common.rs b/src/common.rs
-index 82e32ac..a544d04 100644
+index 82e32ac..ca62964 100644
 --- a/src/common.rs
 +++ b/src/common.rs
 @@ -1,5 +1,5 @@
@@ -382,7 +382,20 @@ index 82e32ac..a544d04 100644
 +    }
      let res = if host.contains(':') {
          host.to_socket_addrs()?.next().context("")
-@@ -425,32 +428,4 @@ pub async fn listen_signal() -> Result<()> {
+@@ -121,7 +124,11 @@
++#[path = "cli_version.rs"]
++pub(crate) mod cli_version;
++
+ #[allow(dead_code)]
+ pub fn init_args(args: &str, name: &str, about: &str) {
++    let display_version = cli_version::display(crate::version::VERSION);
+     let matches = App::new(name)
+-        .version(crate::version::VERSION)
++        .version(display_version.as_str())
+         .author("Purslane Ltd. <info@rustdesk.com>")
+         .about(about)
+         .args_from_usage(args)
+@@ -425,32 +432,4 @@ pub async fn listen_signal() -> Result<()> {
  }
 
 -
@@ -415,3 +428,17 @@ index 82e32ac..a544d04 100644
 -
  #[cfg(test)]
  mod tests {
+diff --git a/src/hbbr.rs b/src/hbbr.rs
+index e6763fa..aeb3905 100644
+--- a/src/hbbr.rs
++++ b/src/hbbr.rs
+@@ -19,7 +19,8 @@ fn main() -> ResultType<()> {
+         ",
+     );
++    let display_version = common::cli_version::display(version::VERSION);
+     let matches = App::new("hbbr")
+-        .version(version::VERSION)
++        .version(display_version.as_str())
+         .author("Purslane Ltd. <info@rustdesk.com>")
+         .about("RustDesk Relay Server")
+         .args_from_usage(&args)

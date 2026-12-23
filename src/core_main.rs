@@ -11,6 +11,13 @@ use hbb_common::{config, log};
 #[cfg(windows)]
 use tauri_winrt_notification::{Duration, Sound, Toast};
 
+#[path = "cli_version.rs"]
+mod cli_version;
+
+pub fn print_version() {
+    println!("{}", cli_version::display(crate::VERSION));
+}
+
 #[macro_export]
 macro_rules! my_println{
     ($($arg:tt)*) => {
@@ -162,7 +169,7 @@ pub fn core_main() -> Option<CoreMainAction> {
     }
     if args.len() > 0 {
         if args[0] == "--version" {
-            println!("{}", crate::VERSION);
+            print_version();
             return None;
         } else if args[0] == "--build-date" {
             println!("{}", crate::BUILD_DATE);

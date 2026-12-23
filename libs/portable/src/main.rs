@@ -8,6 +8,8 @@ use std::{
 use bin_reader::{normalize_path, BinaryReader};
 
 pub mod bin_reader;
+#[path = "../../../src/cli_version.rs"]
+mod cli_version;
 #[cfg(windows)]
 mod ui;
 
@@ -282,6 +284,10 @@ fn main() -> Result<(), String> {
             args.push(arg);
         }
         i += 1;
+    }
+    if args.first().is_some_and(|arg| arg == "--version") {
+        println!("{}", cli_version::display(env!("CARGO_PKG_VERSION")));
+        return Ok(());
     }
     let click_setup = args.is_empty() && arg_exe.to_lowercase().ends_with("install.exe");
     #[cfg(windows)]
