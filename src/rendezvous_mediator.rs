@@ -4,7 +4,7 @@ use std::{
     net::SocketAddr,
     sync::{
         atomic::{AtomicBool, AtomicUsize, Ordering},
-        Arc, RwLock,
+        Arc,
     },
     time::{Duration, Instant},
 };
@@ -39,7 +39,13 @@ use crate::{
 
 type Message = RendezvousMessage;
 
-const FAST_RETRY_TIMEOUT: u64 = 3_000;
+fn registration_retry_delay(previous: Duration, registered: bool) -> Duration {
+    if registered || previous.is_zero() {
+        Duration::from_secs(1)
+    } else {
+        (previous * 2).min(Duration::from_secs(10))
+    }
+}
 
 fn connection_meta(
     control_permissions: Option<ControlPermissions>,
@@ -289,9 +295,9 @@ pub(crate) fn reset_needs_deploy_notification() {
     NOTIFIED_NEEDS_DEPLOY.store(false, Ordering::SeqCst);
 }
 
-async fn wait_for_retry(delay: f32, restarted: tokio::sync::futures::Notified<'_>) {
+async fn wait_for_retry(delay: Duration, restarted: tokio::sync::futures::Notified<'_>) {
     select! {
-        _ = sleep(delay) => {}
+        _ = tokio::time::sleep(delay) => {}
         _ = restarted => {}
     }
 }
@@ -340,54 +346,60 @@ impl RendezvousMediator {
         }
         scrap::codec::test_av1();
         *LAST_NOT_DEPLOYED_REGISTER.lock().await = None;
+        let mut retry_delay = Duration::ZERO;
         loop {
-            let timeout = Arc::new(RwLock::new(CONNECT_TIMEOUT));
-            let conn_start_time = Instant::now();
+            if MANUAL_RESTARTED.swap(false, Ordering::SeqCst) {
+                retry_delay = Duration::ZERO;
+            }
+            let mut delay = Duration::from_millis(CONNECT_TIMEOUT);
             *SOLVING_PK_MISMATCH.lock().await = "".to_owned();
+            SHOULD_EXIT.store(false, Ordering::SeqCst);
             if !config::option2bool("stop-service", &Config::get_option("stop-service"))
                 && !crate::platform::installing_service()
             {
                 let mut futs = Vec::new();
+                // Reopen by configured name every time. The transport (or proxy)
+                // resolves it, preserving TLS hostname checks without a second lookup.
                 let servers = Config::get_rendezvous_servers();
-                SHOULD_EXIT.store(false, Ordering::SeqCst);
-                MANUAL_RESTARTED.store(false, Ordering::SeqCst);
                 for host in servers.clone() {
                     let server = server.clone();
-                    let timeout = timeout.clone();
                     futs.push(tokio::spawn(async move {
-                        if let Err(err) = Self::start(server, host).await {
-                            #[cfg(target_os = "macos")]
-                            if crate::platform::is_host_unreachable_error(&err) {
-                                // An app update can briefly invalidate its Local Network policy.
-                                *timeout.write().unwrap() = FAST_RETRY_TIMEOUT;
-                            }
-                            let err = format!("rendezvous mediator error: {err}");
-                            // When user reboot, there might be below error, waiting too long
-                            // (CONNECT_TIMEOUT 18s) will make user think there is bug
-                            if err.contains("10054") || err.contains("11001") {
-                                // No such host is known. (os error 11001)
-                                // An existing connection was forcibly closed by the remote host. (os error 10054): also happens for UDP
-                                *timeout.write().unwrap() = FAST_RETRY_TIMEOUT;
-                            }
-                            log::error!("{err}");
+                        let restarted = MANUAL_RESTART_NOTIFY.notified();
+                        if SHOULD_EXIT.load(Ordering::SeqCst) {
+                            return;
+                        }
+                        let result = select! {
+                            _ = restarted => return,
+                            result = Self::start(server, host) => result,
+                        };
+                        if let Err(err) = result {
+                            hbb_common::throttled_log!(
+                                Duration::from_secs(60),
+                                error,
+                                "rendezvous mediator error: {}",
+                                err
+                            );
                         }
                         // SHOULD_EXIT here is to ensure once one exits, the others also exit.
                         SHOULD_EXIT.store(true, Ordering::SeqCst);
                     }));
                 }
                 join_all(futs).await;
+                if let Some(host) = servers.first() {
+                    let host = check_port(host, RENDEZVOUS_PORT);
+                    let registered = config::get_online_state() > 0
+                        && Config::get_host_key_confirmed(&Self::get_host_prefix(&host));
+                    retry_delay = registration_retry_delay(retry_delay, registered);
+                    delay = retry_delay;
+                }
             } else {
                 server.write().unwrap().close_connections();
             }
             Config::reset_online();
-            let timeout = *timeout.read().unwrap();
             // Subscribe before checking the flag so a restart cannot miss the wait.
             let restarted = MANUAL_RESTART_NOTIFY.notified();
             if !MANUAL_RESTARTED.load(Ordering::SeqCst) {
-                let elapsed = conn_start_time.elapsed().as_millis() as u64;
-                if elapsed < timeout {
-                    wait_for_retry(((timeout - elapsed) / 1000) as _, restarted).await;
-                }
+                wait_for_retry(delay, restarted).await;
             } else {
                 // https://github.com/rustdesk/rustdesk/issues/12233
                 sleep(0.033).await;
@@ -411,7 +423,8 @@ impl RendezvousMediator {
     pub async fn start_udp(server: ServerPtr, host: String) -> ResultType<()> {
         let host = check_port(&host, RENDEZVOUS_PORT);
         log::info!("start udp: {host}");
-        let (mut socket, mut addr) = new_udp_for(&host, CONNECT_TIMEOUT).await?;
+        let (mut socket, mut addr) =
+            hbb_common::timeout(CONNECT_TIMEOUT, new_udp_for(&host, CONNECT_TIMEOUT)).await??;
         let mut rz = Self {
             addr: addr.clone(),
             host: host.clone(),
@@ -423,11 +436,9 @@ impl RendezvousMediator {
         const MIN_REG_TIMEOUT: i64 = 3_000;
         const MAX_FAILS1: i64 = 2;
         const MAX_FAILS2: i64 = 4;
-        const DNS_INTERVAL: i64 = 60_000;
         let mut fails = 0;
         let mut last_register_resp: Option<Instant> = None;
         let mut last_register_sent: Option<Instant> = None;
-        let mut last_dns_check = Instant::now();
         let mut old_latency = 0;
         let mut ema_latency = 0;
         loop {
@@ -494,15 +505,16 @@ impl RendezvousMediator {
                             if fails >= MAX_FAILS2 {
                                 Config::update_latency(&host, -1);
                                 old_latency = 0;
-                                if last_dns_check.elapsed().as_millis() as i64 > DNS_INTERVAL {
+                                if fails % MAX_FAILS2 == 0 {
                                     // in some case of network reconnect (dial IP network),
                                     // old UDP socket not work any more after network recover
-                                    if let Some((s, new_addr)) = socket_client::rebind_udp_for(&rz.host).await? {
+                                    if let Some((s, new_addr)) = hbb_common::timeout(
+                                        CONNECT_TIMEOUT, socket_client::rebind_udp_for(&rz.host),
+                                    ).await?? {
                                         socket = s;
                                         rz.addr = new_addr.clone();
                                         addr = new_addr;
                                     }
-                                    last_dns_check = Instant::now();
                                 }
                             } else if fails >= MAX_FAILS1 {
                                 Config::update_latency(&host, 0);
@@ -623,7 +635,9 @@ impl RendezvousMediator {
     pub async fn start_tcp(server: ServerPtr, host: String) -> ResultType<()> {
         let host = check_port(&host, RENDEZVOUS_PORT);
         log::info!("start rendezvous connection: {host}");
-        let mut conn = connect_tcp(host.clone(), CONNECT_TIMEOUT).await?;
+        let mut conn =
+            hbb_common::timeout(CONNECT_TIMEOUT, connect_tcp(&host, CONNECT_TIMEOUT)).await??;
+        conn.set_send_timeout(CONNECT_TIMEOUT);
         let key = crate::get_key(true).await;
         crate::secure_tcp(&mut conn, &key).await?;
         let mut rz = Self {
@@ -669,6 +683,14 @@ impl RendezvousMediator {
                     if (!Config::get_key_confirmed() ||
                         !Config::get_host_key_confirmed(&rz.host_prefix)) &&
                         last_register_sent.map(|x| x.elapsed().as_millis() as i64).unwrap_or(REG_INTERVAL) >= REG_INTERVAL {
+                        if deploy_register_throttled().await {
+                            continue;
+                        }
+                        // hbbs accepts registration only in the first WSS frame.
+                        // Heartbeats alone must not keep an unregistered socket alive.
+                        if matches!(conn, Stream::WebSocket(_)) && last_register_sent.is_some() {
+                            bail!("WSS registration not confirmed; reconnecting");
+                        }
                         rz.register_pk(Sink::Stream(&mut conn)).await?;
                         last_register_sent = Some(Instant::now());
                     }
@@ -1782,18 +1804,31 @@ impl Drop for CheckIfResendPk {
 #[cfg(test)]
 mod tests {
     use super::{
-        connection_meta, mpsc, tokio, wait_for_retry, AnswererSlot, Duration, IceRoute,
-        Instant, IntoTargetAddr, Ordering, PunchHoleSent, RendezvousMediator, RendezvousMessage,
-        CONNECT_TIMEOUT, MANUAL_RESTARTED, MANUAL_RESTART_NOTIFY, MAX_WEBRTC_ANSWERERS,
-        SHOULD_EXIT, TCP_PUNCHES, UDP_PUNCHES,
+        connection_meta, mpsc, registration_retry_delay, tokio, wait_for_retry, AnswererSlot,
+        Duration, IceRoute, Instant, IntoTargetAddr, Ordering, PunchHoleSent, RendezvousMediator,
+        RendezvousMessage, CONNECT_TIMEOUT, MANUAL_RESTARTED, MANUAL_RESTART_NOTIFY,
+        MAX_WEBRTC_ANSWERERS, SHOULD_EXIT, TCP_PUNCHES, UDP_PUNCHES,
     };
     use hbb_common::protobuf::Message as _;
+
+    #[test]
+    fn registration_retries_continue_at_the_cap_and_reset_after_recovery() {
+        let mut delay = Duration::ZERO;
+        for seconds in [1, 2, 4, 8, 10]
+            .into_iter()
+            .chain(std::iter::repeat(10).take(1000))
+        {
+            delay = registration_retry_delay(delay, false);
+            assert_eq!(delay, Duration::from_secs(seconds));
+        }
+        assert_eq!(registration_retry_delay(delay, true), Duration::from_secs(1));
+    }
 
     #[tokio::test]
     async fn manual_restart_interrupts_retry_wait() {
         const WAKE_TIMEOUT: Duration = Duration::from_secs(1);
         let waiting = wait_for_retry(
-            (CONNECT_TIMEOUT / 1000) as _,
+            Duration::from_millis(CONNECT_TIMEOUT),
             MANUAL_RESTART_NOTIFY.notified(),
         );
         tokio::pin!(waiting);
