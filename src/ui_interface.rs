@@ -374,6 +374,12 @@ pub fn get_options() -> String {
 
 #[inline]
 pub fn test_if_valid_server(host: String, test_with_proxy: bool) -> String {
+    // The legacy validator misses portless IPv6 forms such as ::1 and [::1].
+    if test_with_proxy && config::use_ws() {
+        if let Some(ip) = base::wss::ipv6_literal(&host) {
+            return hbb_common::socket_client::test_if_valid_server(&format!("[{ip}]:443"), true);
+        }
+    }
     hbb_common::socket_client::test_if_valid_server(&host, test_with_proxy)
 }
 

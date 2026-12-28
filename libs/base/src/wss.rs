@@ -12,6 +12,10 @@ use hbb_common::{
     websocket::WsFramedStream,
     ResultType, Stream,
 };
+use std::{
+    net::{Ipv4Addr, Ipv6Addr},
+    num::NonZeroU16,
+};
 
 pub fn enabled() -> bool {
     config::use_ws()
@@ -67,6 +71,33 @@ enum Service {
     Relay,
 }
 
+pub fn ipv6_literal(host: &str) -> Option<Ipv6Addr> {
+    host.strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .unwrap_or(host)
+        .parse()
+        .ok()
+}
+
+fn server_parts(server: &str) -> Option<(String, Option<&str>)> {
+    // Only bracketed IPv6 addresses can carry an explicit port.
+    let (host, port) = match server.rsplit_once(':') {
+        Some((host, port)) if !host.contains(':') || host.ends_with(']') => (host, Some(port)),
+        _ => (server, None),
+    };
+    if let Some(ip) = ipv6_literal(host) {
+        return Some((format!("[{ip}]"), port));
+    }
+    if host.is_empty()
+        || !host
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-'))
+    {
+        return None;
+    }
+    Some((host.to_owned(), port))
+}
+
 fn secure_endpoint(
     target: &str,
     service: Service,
@@ -74,19 +105,14 @@ fn secure_endpoint(
     relay: &str,
     override_port: &str,
 ) -> ResultType<String> {
-    let Some((host, port)) = socket_client::split_host_port(target) else {
-        bail!("Expected a private RustDesk server domain and port");
+    let Some((host, port)) = server_parts(target) else {
+        bail!("Invalid private WebSocket server address");
     };
-    if port > u16::MAX as i32
-        || host.is_empty()
-        || hbb_common::is_ip_str(target)
-        || !host
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-'))
-    {
-        bail!("Private WebSocket connections require a DNS name");
+    if let Some(port) = port {
+        port.parse::<NonZeroU16>()?;
+    } else if !host.starts_with('[') && host.parse::<Ipv4Addr>().is_err() {
+        bail!("Expected a private RustDesk server address and port");
     }
-
     if config::is_official_server(&host) {
         bail!("Official RustDesk services are disabled");
     }
@@ -95,17 +121,19 @@ fn secure_endpoint(
     // RustDesk port, or a relay address announced by the other peer.
     let mut authority = host.clone();
     for server in [if service == Service::Relay { relay } else { "" }, id] {
-        let (name, port) = server.split_once(':').unwrap_or((server, ""));
+        let Some((name, port)) = server_parts(server) else {
+            continue;
+        };
         if !name.eq_ignore_ascii_case(&host) {
             continue;
         }
         let port = if override_port.is_empty() {
-            port
+            port.unwrap_or_default()
         } else {
             override_port
         };
         if !port.is_empty() {
-            let port = port.parse::<std::num::NonZeroU16>()?;
+            let port = port.parse::<NonZeroU16>()?;
             authority = format!("{host}:{port}");
             break;
         }
@@ -140,7 +168,7 @@ async fn connect(target: &str, service: Service, ms_timeout: u64) -> ResultType<
     if config::allow_insecure_tls_fallback() {
         bail!("Disable insecure TLS fallback to use private WSS");
     }
-    // The singular getter appends :21116 to a bare domain. Use the original
+    // The singular getter appends :21116 to a bare domain or IPv4. Use the original
     // address so an explicit :21116 is distinguishable from the HTTPS default.
     let servers = Config::get_rendezvous_servers();
     let url = secure_endpoint(
@@ -182,7 +210,18 @@ mod tests {
             secure_endpoint("rd:21116", Service::Id, "rd", "", "").unwrap(),
             "wss://rd/ws/id"
         );
+        assert_eq!(
+            secure_endpoint("127.0.0.1:21116", Service::Id, "127.0.0.1", "", "").unwrap(),
+            "wss://127.0.0.1/ws/id"
+        );
+        assert_eq!(
+            secure_endpoint("::1", Service::Id, "::1", "", "").unwrap(),
+            "wss://[::1]/ws/id"
+        );
         for (target, id, relay, port, expected) in [
+            ("10.0.0.1:21117", "10.0.0.1:443", "", "", "10.0.0.1:443"),
+            ("[::1]:21117", "rd", "[::1]:9443", "", "[::1]:9443"),
+            ("[fd00::1]:21117", "fd00::1", "", "8443", "[fd00::1]:8443"),
             ("rd:21117", "rd", "", "", "rd"),
             ("rd:21117", "rd:8443", "rd:9443", "", "rd:9443"),
             ("rd:21117", "rd:21116", "", "8443", "rd:8443"),
@@ -210,10 +249,11 @@ mod tests {
     }
 
     #[test]
-    fn rejects_plain_ip_and_url_inputs() {
+    fn rejects_invalid_hosts_urls_and_ports() {
         for invalid in [
-            "127.0.0.1:21116",
-            "[::1]:21117",
+            "[::no]:21117",
+            "[::1]:0",
+            "127.0.0.1:65536",
             "ws://host:21116",
             "a@b:21116",
             "host:0",
