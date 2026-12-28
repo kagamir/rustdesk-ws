@@ -18,56 +18,13 @@ env:
 
 jobs:
   bridge:
-    name: Flutter bridge (${{ matrix.bridge }})
-    runs-on: ubuntu-22.04
-    strategy:
-      matrix:
-        include:
-          - {bridge: standard, flutter: '3.22.3'}
-          - {bridge: modern, flutter: '3.44.9'}
-    steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
-        with:
-          persist-credentials: false
-          submodules: recursive
-      - name: Prepare client WebSocket transport
-        shell: bash
-        run: bash wss/prepare-client.sh
-      - run: |
-          sudo apt-get update
-          sudo apt-get install -y clang libclang-dev libgtk-3-dev llvm-dev nasm ninja-build
-      - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
-        with:
-          toolchain: '1.75'
-          components: rustfmt
-      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
-        with:
-          channel: stable
-          flutter-version: ${{ matrix.flutter }}
-      - name: Generate the native bindings against the matching Dart lockfile
-        run: |
-          cargo install cargo-expand --version 1.0.95 --locked
-          cargo install flutter_rust_bridge_codegen --version 1.80.1 --features uuid --locked
-          if [[ '${{ matrix.bridge }}' == standard ]]; then
-            sed -i 's/extended_text: 14.0.0/extended_text: 13.0.0/' flutter/pubspec.yaml
-            git apply .github/patches/flutter_3.22_bridge_pubspec.lock.diff
-          else
-            bash .github/patches/apply_flutter_3.44_source_patches.sh
-          fi
-          (cd flutter && flutter pub get --enforce-lockfile)
-          flutter_rust_bridge_codegen --rust-input ./src/flutter_ffi.rs \
-            --dart-output ./flutter/lib/generated_bridge.dart \
-            --c-output ./flutter/macos/Runner/bridge_generated.h
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
-        with:
-          name: bridge-${{ matrix.bridge }}
-          if-no-files-found: error
-          path: |
-            src/bridge_generated.rs
-            src/bridge_generated.io.rs
-            flutter/lib/generated_bridge.dart
-            flutter/lib/generated_bridge.freezed.dart
-            flutter/macos/Runner/bridge_generated.h
+    uses: ./.github/workflows/bridge.yml
+    with:
+      bridge: standard
+      flutter: '3.22.3'
+
+  macos:
+    uses: ./.github/workflows/macos.yml
 
   clients:
     name: Client (${{ matrix.platform }})
@@ -78,8 +35,6 @@ jobs:
       matrix:
         include:
           - {platform: windows-x64, runner: windows-2022, triplet: x64-windows-static, rust: '1.75', flutter: '3.24.5', bridge: standard}
-          # Cross-compile for Apple Silicon on the Intel pool when native runners are saturated.
-          - {platform: macos-arm64, runner: macos-26-intel, triplet: arm64-osx, rust: '1.81', flutter: '3.44.9', bridge: modern}
           - {platform: linux-x64, runner: ubuntu-24.04, triplet: x64-linux, rust: '1.75', flutter: '3.24.5', bridge: standard}
           - {platform: android-arm64, runner: ubuntu-24.04, triplet: arm64-android, rust: '1.75', flutter: '3.24.5', bridge: standard}
     env:
@@ -126,17 +81,6 @@ jobs:
             echo "/usr/lib/jvm/java-17-openjdk-amd64/bin" >> "$GITHUB_PATH"
             "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36'
           fi
-      - name: Install macOS dependencies
-        if: runner.os == 'macOS'
-        run: |
-          brew install gnu-sed
-          echo "$(brew --prefix gnu-sed)/libexec/gnubin" >> "$GITHUB_PATH"
-          command -v pkg-config || brew install pkg-config
-          rustup target add aarch64-apple-darwin
-          curl -fsSLO https://www.nasm.us/pub/nasm/releasebuilds/2.16.03/macosx/nasm-2.16.03-macosx.zip
-          echo '0d29bcd8a5fc617333f4549c7c1f93d1866a4a0915c40359e0a8585bb1a5aa75  nasm-2.16.03-macosx.zip' | shasum -a 256 -c -
-          unzip -q nasm-2.16.03-macosx.zip
-          echo "$PWD/nasm-2.16.03" >> "$GITHUB_PATH"
       - uses: KyleMayes/install-llvm-action@ebc0426251bc40c7cd31162802432c68818ab8f0 # v2
         if: runner.os == 'Windows'
         with:
@@ -155,26 +99,6 @@ jobs:
           channel: stable
           architecture: x64
           flutter-version: ${{ matrix.flutter }}
-      - name: Install Flutter on macOS
-        if: runner.os == 'macOS'
-        env:
-          FLUTTER_VERSION: ${{ matrix.flutter }}
-        run: |
-          cd "$RUNNER_TEMP"
-          base=https://storage.googleapis.com/flutter_infra_release/releases
-          curl -fsSL --retry 4 --retry-all-errors "$base/releases_macos.json" -o releases.json
-          # Flutter runs on the Intel host. Resume the large SDK archive after a dropped connection.
-          sdk=$(jq -ce --arg v "$FLUTTER_VERSION" 'first(.releases[] | select(.version == $v and .channel == "stable" and (.dart_sdk_arch // "x64") == "x64"))' releases.json)
-          archive=$(jq -er .archive <<< "$sdk")
-          for attempt in 1 2 3 4 5; do
-            curl -fsSL -C - --connect-timeout 20 "$base/$archive" -o flutter.zip && break
-            sleep "$attempt"
-          done
-          echo "$(jq -er .sha256 <<< "$sdk")  flutter.zip" | shasum -a 256 -c -
-          unzip -q flutter.zip
-          rm flutter.zip
-          echo "FLUTTER_ROOT=$RUNNER_TEMP/flutter" >> "$GITHUB_ENV"
-          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
       - name: Install Flutter on Linux
         if: runner.os == 'Linux'
         uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
@@ -195,16 +119,7 @@ jobs:
       - name: Apply SDK compatibility patches
         run: |
           sdk=$(dirname "$(dirname "$(command -v flutter)")")
-          if [[ "$PLATFORM" == macos-arm64 ]]; then
-            flutter config --no-enable-swift-package-manager
-            bash .github/patches/apply_flutter_3.44_source_patches.sh
-          else
-            git -C "$sdk" apply "$PWD/.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff"
-          fi
-          if [[ "$PLATFORM" == macos-* ]]; then
-            sed -i 's/_setFramesEnabledState(false);/\/\/_setFramesEnabledState(false);/g' \
-              "$sdk/packages/flutter/lib/src/scheduler/binding.dart"
-          fi
+          git -C "$sdk" apply "$PWD/.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff"
           cd flutter
           flutter pub get --enforce-lockfile
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
@@ -305,7 +220,7 @@ jobs:
 
   image:
     name: Publish the Linux server image
-    needs: [clients, server]
+    needs: [clients, macos, server]
     runs-on: ubuntu-24.04
     permissions:
       contents: read

@@ -1,0 +1,156 @@
+name: macOS ARM64
+
+on:
+  workflow_call:
+  workflow_dispatch:
+  # Tags can read the default branch's caches, but cannot share each other's.
+  push:
+    branches: [master]
+    paths:
+      - .github/workflows/macos.yml
+      - .github/workflows/bridge.yml
+      - .github/scripts/build-client.sh
+      - .github/patches/*3.44*
+      - '**/Cargo.toml'
+      - Cargo.lock
+      - libs/hbb_common
+      - wss/*.patch
+      - vcpkg.json
+      - res/vcpkg/**
+      - res/vcpkg-triplets/**
+      - flutter/pubspec.*
+      - flutter/macos/Podfile*
+
+permissions:
+  contents: read
+
+jobs:
+  bridge:
+    uses: ./.github/workflows/bridge.yml
+    with:
+      bridge: modern
+      flutter: '3.44.9'
+
+  macos:
+    name: Client (macos-arm64)
+    needs: bridge
+    # Set the repository variable to macos-15-intel to use the cross-build pool.
+    runs-on: ${{ vars.MACOS_RUNNER == 'macos-15-intel' && 'macos-15-intel' || 'macos-15' }}
+    env:
+      PLATFORM: macos-arm64
+      TRIPLET: arm64-osx
+      FLUTTER_VERSION: '3.44.9'
+      VCPKG_COMMIT: 9e593bb18ea69cc5095e012465dcd675a822ed0d
+      CARGO_INCREMENTAL: '0'
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+          submodules: recursive
+      - name: Prepare client WebSocket transport
+        run: bash wss/prepare-client.sh
+      - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
+        with:
+          toolchain: '1.81'
+          targets: aarch64-apple-darwin
+          components: rustfmt
+      - name: Install macOS dependencies
+        run: |
+          brew install gnu-sed
+          echo "$(brew --prefix gnu-sed)/libexec/gnubin" >> "$GITHUB_PATH"
+          command -v pkg-config || brew install pkg-config
+          if [[ "$RUNNER_ARCH" == X64 ]]; then
+            curl -fsSLO https://www.nasm.us/pub/nasm/releasebuilds/2.16.03/macosx/nasm-2.16.03-macosx.zip
+            echo '0d29bcd8a5fc617333f4549c7c1f93d1866a4a0915c40359e0a8585bb1a5aa75  nasm-2.16.03-macosx.zip' | shasum -a 256 -c -
+            unzip -q nasm-2.16.03-macosx.zip
+            echo "$PWD/nasm-2.16.03" >> "$GITHUB_PATH"
+          else
+            command -v nasm || brew install nasm
+          fi
+          echo "NATIVE_KEY=macos15-$RUNNER_ARCH-$TRIPLET-$(xcodebuild -version | awk '/Build version/{print $3}')-$VCPKG_COMMIT-${{ hashFiles('vcpkg.json', 'res/vcpkg/**', 'res/vcpkg-triplets/**') }}" >> "$GITHUB_ENV"
+      - name: Cache Flutter SDK
+        id: sdk
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ${{ runner.temp }}/flutter
+          key: macos15-flutter-v1-${{ runner.arch }}-${{ env.FLUTTER_VERSION }}
+      - name: Install Flutter on macOS
+        if: steps.sdk.outputs.cache-hit != 'true'
+        run: |
+          cd "$RUNNER_TEMP"
+          base=https://storage.googleapis.com/flutter_infra_release/releases
+          curl -fsSL --retry 4 --retry-all-errors "$base/releases_macos.json" -o releases.json
+          arch=x64
+          if [[ "$RUNNER_ARCH" == ARM64 ]]; then arch=arm64; fi
+          sdk=$(jq -ce --arg v "$FLUTTER_VERSION" --arg a "$arch" 'first(.releases[] | select(.version == $v and .channel == "stable" and (.dart_sdk_arch // "x64") == $a))' releases.json)
+          archive=$(jq -er .archive <<< "$sdk")
+          for attempt in 1 2 3 4 5; do
+            curl -fsSL -C - --connect-timeout 20 "$base/$archive" -o flutter.zip && break
+            sleep "$attempt"
+          done
+          echo "$(jq -er .sha256 <<< "$sdk")  flutter.zip" | shasum -a 256 -c -
+          unzip -q flutter.zip
+          rm flutter.zip
+      - name: Set Flutter paths
+        run: |
+          echo "FLUTTER_ROOT=$RUNNER_TEMP/flutter" >> "$GITHUB_ENV"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - name: Cache Pub and CocoaPods downloads
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            ~/.pub-cache/hosted
+            ~/.pub-cache/hosted-hashes
+            ~/.pub-cache/git
+            ~/Library/Caches/CocoaPods
+            ~/.cocoapods/repos/trunk
+          key: macos15-packages-v1-${{ runner.arch }}-${{ env.FLUTTER_VERSION }}-${{ hashFiles('flutter/pubspec.*', '.github/patches/*3.44*', 'flutter/macos/Podfile*') }}
+      - name: Apply SDK compatibility patches
+        run: |
+          flutter config --no-enable-swift-package-manager
+          bash .github/patches/apply_flutter_3.44_source_patches.sh
+          # The SDK cache may already contain the scheduler patch from a previous build.
+          binding=packages/flutter/lib/src/scheduler/binding.dart
+          git -C "$FLUTTER_ROOT" restore -- "$binding"
+          sed -i 's/_setFramesEnabledState(false);/\/\/_setFramesEnabledState(false);/g' "$FLUTTER_ROOT/$binding"
+          cd flutter
+          flutter pub get --enforce-lockfile
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: bridge-modern
+      - uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2 # v11
+        with:
+          vcpkgDirectory: ${{ runner.temp }}/vcpkg
+          vcpkgGitCommitId: ${{ env.VCPKG_COMMIT }}
+          doNotCache: true
+      - name: Cache vcpkg binary packages
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ${{ runner.temp }}/vcpkg-binaries
+          key: vcpkg-release-v1-${{ env.NATIVE_KEY }}
+      - name: Build native dependencies
+        run: |
+          mkdir -p "$RUNNER_TEMP/vcpkg-binaries"
+          export VCPKG_BINARY_SOURCES="clear;files,$RUNNER_TEMP/vcpkg-binaries,readwrite"
+          # Only the CI checkout gets a release-only overlay. Keep the arm64-osx install path.
+          cp "$VCPKG_ROOT/triplets/$TRIPLET.cmake" "res/vcpkg-triplets/$TRIPLET.cmake"
+          printf '\nset(VCPKG_BUILD_TYPE release)\n' >> "res/vcpkg-triplets/$TRIPLET.cmake"
+          "$VCPKG_ROOT/vcpkg" install --triplet "$TRIPLET" --x-install-root="$VCPKG_ROOT/installed"
+          test ! -e "$VCPKG_ROOT/installed/$TRIPLET/debug/lib/libavcodec.a"
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: ${{ env.NATIVE_KEY }}
+          cache-bin: false
+          save-if: ${{ github.ref_type == 'branch' }}
+      - name: Build and package the client
+        run: bash .github/scripts/build-client.sh
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        if: github.ref_type == 'tag' && github.event_name == 'push'
+        with:
+          name: release-macos-arm64
+          path: dist/*
+          if-no-files-found: error

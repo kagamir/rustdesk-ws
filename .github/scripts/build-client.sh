@@ -37,7 +37,7 @@ case "$PLATFORM" in
         done
         # The host can be Intel. Keep the Rust library, service and Xcode target on arm64.
         features=$(python3 build.py --print-features --flutter --hwcodec --unix-file-copy-paste --screencapturekit)
-        cargo build --locked --target aarch64-apple-darwin --features "$features" --release
+        cargo build --locked --lib --bin service --target aarch64-apple-darwin --features "$features" --release
         rust=target/aarch64-apple-darwin/release
         # Runner.xcodeproj embeds the library from this fixed path.
         mkdir -p target/release
