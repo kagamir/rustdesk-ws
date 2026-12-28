@@ -17,16 +17,13 @@
 
 日期按 Git 提交时间（UTC+8）计算。标签链接指向该版本的源码，提交链接可查看具体差异。
 
-### 未发布
-
-2026-12-28　桌面端和 Android 端未接入网络时，可点击连接状态查看和复制[上次接入日志](src/rendezvous_mediator/registration_log.rs)。日志只保留在服务进程内存中，自动重试时仍可查看上一次失败原因。
-
-2026-12-27　原生客户端的[服务注册](src/rendezvous_mediator.rs)在启动失败和断线后按域名持续重连，缩短 WSS 注册无响应和原生 UDP 地址变更后的恢复时间。手动重启可中断连接和重试等待。
-
 ### 已有标签
 
 | 标签源码 | 修改日期 | 修改内容与提交 |
 | --- | --- | --- |
+| [v0.0.10](https://github.com/kagamir/rustdesk-ws/tree/v0.0.10) | 2026-12-28 | [facacdd](https://github.com/kagamir/rustdesk-ws/commit/facacdd5387c16f968ba741ae04b79d0e9dd2369) 桌面端和 Android 端未接入网络时，可点击连接状态查看和复制[上次接入日志](src/rendezvous_mediator/registration_log.rs)。日志只保留在服务进程内存中，自动重试时仍可查看上一次失败原因。 |
+| [v0.0.10](https://github.com/kagamir/rustdesk-ws/tree/v0.0.10) | 2026-12-28 | [d7a1253](https://github.com/kagamir/rustdesk-ws/commit/d7a125378b96804cbf22733589c67207176589b1) 新增 [Nginx WSS 反向代理示例](wss/rustdesk-ws.conf)和[部署说明](wss/README.md)，两个架构的 Linux 服务端压缩包均包含示例配置。 |
+| [v0.0.10](https://github.com/kagamir/rustdesk-ws/tree/v0.0.10) | 2026-12-27 | [df78e30](https://github.com/kagamir/rustdesk-ws/commit/df78e306d228ba3c83c25a1478a3ac7918974b18) 原生客户端的[服务注册](src/rendezvous_mediator.rs)在启动失败和断线后按域名持续重连，缩短 WSS 注册无响应和原生 UDP 地址变更后的恢复时间。手动重启可中断连接和重试等待。 |
 | [v0.0.9](https://github.com/kagamir/rustdesk-ws/tree/v0.0.9) | 2026-12-23 | [dc08ba1](https://github.com/kagamir/rustdesk-ws/commit/dc08ba1c8a65bde4db83c22f8d7e7ccfde6869c0) 原生客户端对远程桌面、文件传输、端口转发、RDP、终端和摄像头统一检查中继策略。切换设置后，旧直连隧道不能承接新的转发请求。同时开启 WebSocket 与强制中继时，缺少本机 ID 服务器配置会拒绝连接，避免使用明文 WS。 |
 | [v0.0.9](https://github.com/kagamir/rustdesk-ws/tree/v0.0.9) | 2026-12-23 | [00ea177](https://github.com/kagamir/rustdesk-ws/commit/00ea1772bd044d8951ae75122eea68fc116b82e3) 桌面端和移动端的「设置 → 关于」新增「获取源代码」按钮，打开本项目对应版本的 GitHub 源码页。发布版使用原始 Git 标签，开发版使用构建时的提交号，两者都缺失时打开 `master`。 |
 | [v0.0.9](https://github.com/kagamir/rustdesk-ws/tree/v0.0.9) | 2026-12-23 | [4d7c1ad](https://github.com/kagamir/rustdesk-ws/commit/4d7c1ad4eceb390a86e45a525f87d85dfc3d9785) 新增修改声明、逐版变更记录和获取对应源码的步骤，并在 README 中提供入口。 |
@@ -46,12 +43,12 @@
 
 请按所用安装包或镜像的 Git 标签选择源码。开发构建请使用构建时的完整提交号。`hbb_common` 是 Git 子模块，服务端源码由脚本另行检出，仅下载 GitHub 自动生成的源码压缩包会缺少这些内容。
 
-以下命令以 `v0.0.9` 为例。在空目录中运行，其他版本只需替换 `rev` 的值。
+以下命令以 `v0.0.10` 为例。在空目录中运行，其他版本只需替换 `rev` 的值。
 
 ```sh
 (
     set -eu
-    rev=v0.0.9
+    rev=v0.0.10
     git init rustdesk-ws
     cd rustdesk-ws
     git remote add origin https://github.com/kagamir/rustdesk-ws.git
