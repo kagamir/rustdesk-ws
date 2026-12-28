@@ -34,8 +34,7 @@ jobs:
   macos:
     name: Client (macos-arm64)
     needs: bridge
-    # Set the repository variable to macos-15-intel to use the cross-build pool.
-    runs-on: ${{ vars.MACOS_RUNNER == 'macos-15-intel' && 'macos-15-intel' || 'macos-15' }}
+    runs-on: macos-26-intel
     env:
       PLATFORM: macos-arm64
       TRIPLET: arm64-osx
@@ -70,13 +69,13 @@ jobs:
           else
             command -v nasm || brew install nasm
           fi
-          echo "NATIVE_KEY=macos15-$RUNNER_ARCH-$TRIPLET-$(xcodebuild -version | awk '/Build version/{print $3}')-$VCPKG_COMMIT-${{ hashFiles('vcpkg.json', 'res/vcpkg/**', 'res/vcpkg-triplets/**') }}" >> "$GITHUB_ENV"
+          echo "NATIVE_KEY=macos26-$RUNNER_ARCH-$TRIPLET-$(xcodebuild -version | awk '/Build version/{print $3}')-$VCPKG_COMMIT-${{ hashFiles('vcpkg.json', 'res/vcpkg/**', 'res/vcpkg-triplets/**') }}" >> "$GITHUB_ENV"
       - name: Cache Flutter SDK
         id: sdk
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: ${{ runner.temp }}/flutter
-          key: macos15-flutter-v1-${{ runner.arch }}-${{ env.FLUTTER_VERSION }}
+          key: macos26-flutter-v1-${{ runner.arch }}-${{ env.FLUTTER_VERSION }}
       - name: Install Flutter on macOS
         if: steps.sdk.outputs.cache-hit != 'true'
         run: |
@@ -107,7 +106,7 @@ jobs:
             ~/.pub-cache/git
             ~/Library/Caches/CocoaPods
             ~/.cocoapods/repos/trunk
-          key: macos15-packages-v1-${{ runner.arch }}-${{ env.FLUTTER_VERSION }}-${{ hashFiles('flutter/pubspec.*', '.github/patches/*3.44*', 'flutter/macos/Podfile*') }}
+          key: macos26-packages-v1-${{ runner.arch }}-${{ env.FLUTTER_VERSION }}-${{ hashFiles('flutter/pubspec.*', '.github/patches/*3.44*', 'flutter/macos/Podfile*') }}
       - name: Apply SDK compatibility patches
         run: |
           flutter config --no-enable-swift-package-manager
