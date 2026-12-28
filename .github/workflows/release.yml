@@ -296,7 +296,7 @@ jobs:
           mkdir dist
           tar -czf dist/rustdesk-ws-server-linux-${{ matrix.arch }}.tar.gz \
             -C target/wss-server LICENSE -C target/release hbbs hbbr \
-            -C "$PWD/wss" Caddyfile README.md
+            -C "$PWD/wss" Caddyfile rustdesk-ws.conf README.md
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
           name: release-server-${{ matrix.arch }}

@@ -1,6 +1,6 @@
 # 自建 RustDesk WSS 中继
 
-在两端使用本仓库构建的原生客户端，通过同一个域名访问 Caddy。公网只需放行一个 WSS 端口，默认 TCP 443。设备按 ID 连接，双方都可以在 NAT 后面。无人值守仍需在被控端安装服务并配置访问权限和密码。
+在两端使用本仓库构建的原生客户端，通过同一个域名访问 [Caddy](#caddy) 或 [Nginx](#nginx)。公网只需放行一个 WSS 端口，默认 TCP 443。设备按 ID 连接，双方都可以在 NAT 后面。无人值守仍需在被控端安装服务并配置访问权限和密码。
 
 | 公网入口 | 仅本机监听的后端 | 用途 |
 | --- | --- | --- |
@@ -17,7 +17,7 @@
 | macOS Apple Silicon（ARM64） | DMG，使用本地签名，未经 Apple 公证 |
 | Linux x64 | DEB 客户端 |
 | Android ARM64 | APK 客户端 |
-| Linux amd64、arm64 | 各一份服务端 tar.gz，含 hbbs、hbbr、Caddyfile、说明和许可证 |
+| Linux amd64、arm64 | 各一份服务端 tar.gz，含 hbbs、hbbr、Caddyfile、rustdesk-ws.conf、说明和许可证 |
 
 Android 默认使用本次构建的临时调试签名，后续构建无法直接覆盖安装。若需固定签名，请在首次正式打标签前设置四个 GitHub Actions Secrets，分别为 `ANDROID_SIGNING_KEY`（Base64 格式的密钥库）、`ANDROID_ALIAS`、`ANDROID_KEY_STORE_PASSWORD` 和 `ANDROID_KEY_PASSWORD`。只设置其中一部分会导致构建失败。
 
@@ -25,7 +25,7 @@ Android 默认使用本次构建的临时调试签名，后续构建无法直接
 
 GHCR 镜像 `ghcr.io/kagamir/rustdesk-ws` 直接使用两份服务端压缩包里的程序。镜像标签与 Git 标签相同，形如 `v1.2.3` 或 `1.2.3` 的稳定版本还会更新 `latest`。不符合 Docker 格式的 Git 标签会转换为 `tag-` 加标签名 SHA-256 的前 16 位，实际镜像地址写入 Release 说明。
 
-把下面的 `v1.2.3` 换成已发布的标签。在 Caddy 所在的 Linux 主机运行。两个容器共用数据目录，只把 WebSocket 后端映射到宿主机回环地址。
+把下面的 `v1.2.3` 换成已发布的标签。在反向代理所在的 Linux 主机运行。两个容器共用数据目录，只把 WebSocket 后端映射到宿主机回环地址。
 
 ```sh
 image=ghcr.io/kagamir/rustdesk-ws:v1.2.3
@@ -35,7 +35,7 @@ docker run -d --name hbbs --restart unless-stopped \
   -v "$data:/data" -p 127.0.0.1:21118:21118 "$image" hbbs -k _
 ```
 
-等 hbbs 生成密钥后，在同一终端执行。随后配置 [Caddy](#caddy)，客户端只使用输出的公钥。
+等 hbbs 生成密钥后，在同一终端执行。随后配置 [Caddy](#caddy) 或 [Nginx](#nginx)，客户端只使用输出的公钥。
 
 ```sh
 docker exec hbbs cat /data/id_ed25519.pub
@@ -92,6 +92,26 @@ caddy run --config wss/Caddyfile
 
 示例假定 Caddy 与两个后端在同一主机和网络命名空间。Caddy 会覆盖 `X-Real-IP`，后端信任该头，请勿向公网开放 21115–21119。使用容器时可用 `HBBS_WS` 和 `HBBR_WS` 指向仅反代可访问的内部地址，并相应调整后端绑定。不要设置短于心跳间隔的代理超时。
 
+## Nginx
+
+将域名解析到服务器，把 [rustdesk-ws.conf](rustdesk-ws.conf) 放入 Nginx 的 `/etc/nginx/conf.d/` 目录。主配置的 `http` 块需包含 `include /etc/nginx/conf.d/*.conf;`。将 `server_name`、证书链和私钥路径改成实际值。使用[自签名证书](#自签名证书)时，还需在两端填写证书指纹。
+
+示例使用独立域名，其他路径返回 404。与已有 HTTPS 站点共用域名时，只把 `location = /ws/id` 和 `location = /ws/relay` 两个块复制到已有的 `server` 块。若公网改用 8443，将监听指令改为 `listen 8443 ssl;`，客户端 ID 服务器填 `rd.example.com:8443`，后端端口保持不变。
+
+示例假定 Nginx 直接接收客户端连接，并能通过本机回环地址访问 hbbs 和 hbbr。后端信任来源 IP 请求头，因此示例用 `$remote_addr` 覆盖 `X-Real-IP` 和 `X-Forwarded-For`。请勿向公网开放 21115–21119。
+
+在宿主机上检查配置并重载正在运行的 Nginx。
+
+```sh
+sudo nginx -t && sudo nginx -s reload
+```
+
+如果 Nginx 也运行在 Docker 桥接网络中，容器内的 `127.0.0.1` 指向 Nginx 自身。将三个容器加入同一个自定义网络，两个 `proxy_pass` 地址分别改为 `http://hbbs:21118` 和 `http://hbbr:21119`，可省略上面两个后端的 `-p` 映射。将配置和证书挂载到容器内对应路径后执行以下命令（假设容器名为 `nginx`）。
+
+```sh
+docker exec nginx nginx -t && docker exec nginx nginx -s reload
+```
+
 ## 两端客户端
 
 按仓库原有 [客户端构建说明](../README.md#raw-steps-to-build) 构建本分支，初始化 `libs/hbb_common` 子模块后执行 `bash wss/prepare-client.sh`。此脚本对客户端子模块应用[自建服务器限制](self-hosted.patch)和 [WebSocket 连接补丁](hbb_common.patch)，可以重复执行，发布工作流已包含这一步。桌面和移动原生客户端在「设置 → 网络」中使用以下配置。
@@ -141,7 +161,7 @@ openssl x509 -in server.crt -noout -fingerprint -sha256
 
 指纹为空时仍校验常规证书链和域名，不接受未受信的自签名证书。填写后只信任该证书，仍检查域名、有效期和 TLS 握手签名。证书的 SAN 应包含使用的域名。指纹用于注册、在线查询、连接协商与中继，两个入口需要出示同一张证书。证书续签后需要更新指纹，不能用 RustDesk 的 `id_ed25519.pub` 代替。HTTP API 和代理服务器的证书不使用该指纹。
 
-Caddy 终止 TLS。RustDesk 自身的会话加密、身份校验、桌面编码、键鼠和文件传输协议保持原样。网络观察者仍可看到目标地址、流量大小与时间分布。
+Caddy 或 Nginx 终止 TLS。RustDesk 自身的会话加密、身份校验、桌面编码、键鼠和文件传输协议保持原样。网络观察者仍可看到目标地址、流量大小与时间分布。
 
 ### Linux
 
