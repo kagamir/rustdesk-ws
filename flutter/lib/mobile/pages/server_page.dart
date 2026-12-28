@@ -10,6 +10,7 @@ import 'package:provider/provider.dart';
 
 import '../../common.dart';
 import '../../common/widgets/dialog.dart';
+import '../../common/widgets/registration_log.dart';
 import '../../consts.dart';
 import '../../models/platform_model.dart';
 import '../../models/server_model.dart';
@@ -560,7 +561,12 @@ class ServerInfo extends StatelessWidget {
                           })
                     ])
             ]).marginOnly(left: 40, bottom: 15),
-            ConnectionStateNotification()
+            RegistrationLogLink(
+              enabled: isAndroid && serverModel.connectStatus <= 0,
+              load: () => bind.cmGetConfig(name: 'registration-log'),
+              translate: translate,
+              child: ConnectionStateNotification(),
+            )
           ],
         ));
   }

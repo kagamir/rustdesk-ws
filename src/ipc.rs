@@ -955,6 +955,8 @@ async fn handle(data: Data, stream: &mut Connection) {
         }
         Data::OnlineStatus(_) => {
             let x = config::get_online_state();
+            #[cfg(feature = "flutter")]
+            let x = crate::rendezvous_mediator::registration_log::display_status(x);
             let confirmed = Config::get_key_confirmed();
             allow_err!(stream.send(&Data::OnlineStatus(Some((x, confirmed)))).await);
         }
@@ -1028,6 +1030,8 @@ async fn handle(data: Data, stream: &mut Connection) {
                     });
                 } else if name == "salt" {
                     value = Some(Config::get_salt());
+                } else if name == "registration-log" {
+                    value = Some(crate::rendezvous_mediator::registration_log::snapshot());
                 } else if name == "rendezvous_server" {
                     value = Some(format!(
                         "{},{}",

@@ -37,6 +37,8 @@ use crate::{
     server::{check_zombie, new as new_server, ConnectionMeta, ServerPtr},
 };
 
+pub(crate) mod registration_log;
+
 type Message = RendezvousMessage;
 
 fn registration_retry_delay(previous: Duration, registered: bool) -> Duration {
@@ -350,6 +352,7 @@ impl RendezvousMediator {
         loop {
             if MANUAL_RESTARTED.swap(false, Ordering::SeqCst) {
                 retry_delay = Duration::ZERO;
+                registration_log::reset();
             }
             let mut delay = Duration::from_millis(CONNECT_TIMEOUT);
             *SOLVING_PK_MISMATCH.lock().await = "".to_owned();
@@ -361,6 +364,10 @@ impl RendezvousMediator {
                 // Reopen by configured name every time. The transport (or proxy)
                 // resolves it, preserving TLS hostname checks without a second lookup.
                 let servers = Config::get_rendezvous_servers();
+                if servers.is_empty() {
+                    registration_log::start("Configuration");
+                    registration_log::fail("Missing or invalid self-hosted ID server");
+                }
                 for host in servers.clone() {
                     let server = server.clone();
                     futs.push(tokio::spawn(async move {
@@ -373,6 +380,7 @@ impl RendezvousMediator {
                             result = Self::start(server, host) => result,
                         };
                         if let Err(err) = result {
+                            registration_log::fail(&err.to_string());
                             hbb_common::throttled_log!(
                                 Duration::from_secs(60),
                                 error,
@@ -422,6 +430,7 @@ impl RendezvousMediator {
 
     pub async fn start_udp(server: ServerPtr, host: String) -> ResultType<()> {
         let host = check_port(&host, RENDEZVOUS_PORT);
+        registration_log::start("UDP");
         log::info!("start udp: {host}");
         let (mut socket, mut addr) =
             hbb_common::timeout(CONNECT_TIMEOUT, new_udp_for(&host, CONNECT_TIMEOUT)).await??;
@@ -502,6 +511,9 @@ impl RendezvousMediator {
                     if timeout || (last_register_sent.is_none() && expired) {
                         if timeout {
                             fails += 1;
+                            if fails >= MAX_FAILS1 {
+                                registration_log::fail("UDP registration timed out");
+                            }
                             if fails >= MAX_FAILS2 {
                                 Config::update_latency(&host, -1);
                                 old_latency = 0;
@@ -544,12 +556,15 @@ impl RendezvousMediator {
                 if rpr.request_pk {
                     log::info!("request_pk received from {}", self.host);
                     self.register_pk(sink).await?;
+                } else {
+                    registration_log::registered();
                 }
             }
             Some(rendezvous_message::Union::RegisterPkResponse(rpr)) => {
                 update_latency();
                 match rpr.result.enum_value() {
                     Ok(register_pk_response::Result::OK) => {
+                        registration_log::registered();
                         Config::set_key_confirmed(true);
                         Config::set_host_key_confirmed(&self.host_prefix, true);
                         *SOLVING_PK_MISMATCH.lock().await = "".to_owned();
@@ -558,9 +573,11 @@ impl RendezvousMediator {
                         reset_needs_deploy_notification();
                     }
                     Ok(register_pk_response::Result::UUID_MISMATCH) => {
+                        registration_log::fail("UUID_MISMATCH");
                         self.handle_uuid_mismatch(sink).await?;
                     }
                     Ok(register_pk_response::Result::NOT_DEPLOYED) => {
+                        registration_log::fail("NOT_DEPLOYED: server requires device deployment");
                         if !NEEDS_DEPLOY.load(Ordering::SeqCst) {
                             log::warn!("Server requires deployment. Run `rustdesk --deploy --token <api_token>` on this device.");
                         }
@@ -573,7 +590,8 @@ impl RendezvousMediator {
                         #[cfg(target_os = "android")]
                         notify_android_needs_deploy();
                     }
-                    _ => {
+                    other => {
+                        registration_log::fail(&format!("RegisterPkResponse: {other:?}"));
                         log::error!("unknown RegisterPkResponse");
                     }
                 }
@@ -634,9 +652,11 @@ impl RendezvousMediator {
 
     pub async fn start_tcp(server: ServerPtr, host: String) -> ResultType<()> {
         let host = check_port(&host, RENDEZVOUS_PORT);
+        registration_log::start(if use_ws() { "WSS /ws/id" } else { "TCP" });
         log::info!("start rendezvous connection: {host}");
         let mut conn =
             hbb_common::timeout(CONNECT_TIMEOUT, connect_tcp(&host, CONNECT_TIMEOUT)).await??;
+        registration_log::connected();
         conn.set_send_timeout(CONNECT_TIMEOUT);
         let key = crate::get_key(true).await;
         crate::secure_tcp(&mut conn, &key).await?;

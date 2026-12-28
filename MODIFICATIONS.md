@@ -1,8 +1,8 @@
 # rustdesk-ws 修改声明与记录
 
-> **修改声明**　[鏡（@kagamir）](https://github.com/kagamir) 于 2026-12-21 至 2026-12-27 修改了 RustDesk 客户端、RustDesk Server 及两者使用的 hbb_common。本修改版 [rustdesk-ws](https://github.com/kagamir/rustdesk-ws) 依据 [GNU Affero General Public License 第 3 版（AGPLv3）](LICENCE) 发布。上游版权和许可声明予以保留。
+> **修改声明**　[鏡（@kagamir）](https://github.com/kagamir) 于 2026-12-21 至 2026-12-28 修改了 RustDesk 客户端、RustDesk Server 及两者使用的 hbb_common。本修改版 [rustdesk-ws](https://github.com/kagamir/rustdesk-ws) 依据 [GNU Affero General Public License 第 3 版（AGPLv3）](LICENCE) 发布。上游版权和许可声明予以保留。
 >
-> **Notice of modification**　@kagamir modified RustDesk, RustDesk Server and their hbb_common dependencies between 2026-12-21 and 2026-12-27. This modified version, rustdesk-ws, is distributed under the [GNU AGPLv3](LICENCE).
+> **Notice of modification**　@kagamir modified RustDesk, RustDesk Server and their hbb_common dependencies between 2026-12-21 and 2026-12-28. This modified version, rustdesk-ws, is distributed under the [GNU AGPLv3](LICENCE).
 
 ## 上游源码
 
@@ -18,6 +18,8 @@
 日期按 Git 提交时间（UTC+8）计算。标签链接指向该版本的源码，提交链接可查看具体差异。
 
 ### 未发布
+
+2026-12-28　桌面端和 Android 端未接入网络时，可点击连接状态查看和复制[上次接入日志](src/rendezvous_mediator/registration_log.rs)。日志只保留在服务进程内存中，自动重试时仍可查看上一次失败原因。
 
 2026-12-27　原生客户端的[服务注册](src/rendezvous_mediator.rs)在启动失败和断线后按域名持续重连，缩短 WSS 注册无响应和原生 UDP 地址变更后的恢复时间。手动重启可中断连接和重试等待。
 

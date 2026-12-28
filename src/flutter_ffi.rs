@@ -1192,6 +1192,10 @@ pub fn main_get_connect_status() -> String {
     #[cfg(any(target_os = "android", target_os = "ios"))]
     {
         let mut state = hbb_common::config::get_online_state();
+        #[cfg(target_os = "android")]
+        {
+            state = crate::rendezvous_mediator::registration_log::display_status(state);
+        }
         if state > 0 {
             state = 1;
         }
@@ -2319,6 +2323,10 @@ pub fn cm_switch_back(conn_id: i32) {
 }
 
 pub fn cm_get_config(name: String) -> String {
+    #[cfg(target_os = "android")]
+    if name == "registration-log" {
+        return crate::rendezvous_mediator::registration_log::snapshot();
+    }
     #[cfg(not(target_os = "ios"))]
     {
         if let Ok(Some(v)) = crate::ipc::get_config(&name) {

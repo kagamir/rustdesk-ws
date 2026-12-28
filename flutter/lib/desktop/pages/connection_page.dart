@@ -16,6 +16,7 @@ import 'package:flutter_hbb/models/peer_model.dart';
 import '../../common.dart';
 import '../../common/formatter/id_formatter.dart';
 import '../../common/widgets/peer_tab_page.dart';
+import '../../common/widgets/registration_log.dart';
 import '../../common/widgets/autocomplete.dart';
 import '../../models/platform_model.dart';
 import '../../desktop/widgets/material_mod_popup_menu.dart' as mod_menu;
@@ -67,7 +68,7 @@ class _OnlineStatusWidgetState extends State<OnlineStatusWidget> {
               .marginOnly(left: em),
         );
 
-    basicWidget() => Row(
+    statusRow() => Row(
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
             Container(
@@ -90,6 +91,15 @@ class _OnlineStatusWidgetState extends State<OnlineStatusWidget> {
             // stop
             if (!isIncomingOnly) startServiceWidget(),
           ],
+        );
+
+    basicWidget() => RegistrationLogLink(
+          enabled: isDesktop &&
+              !_svcStopped.value &&
+              stateGlobal.svcStatus.value != SvcStatus.ready,
+          load: () => bind.cmGetConfig(name: 'registration-log'),
+          translate: translate,
+          child: statusRow(),
         );
 
     return Container(

@@ -840,5 +840,7 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("wss-fingerprint-tip", ""),
         ("invalid-wss-fingerprint", ""),
         ("Get source code", "ソースコードを取得"),
+        ("Last connection log", "前回の接続ログ"),
+        ("No connection log available", "接続ログはありません"),
     ].iter().cloned().collect();
 }
