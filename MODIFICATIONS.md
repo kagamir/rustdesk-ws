@@ -21,6 +21,8 @@
 
 | 标签源码 | 修改日期 | 修改内容与提交 |
 | --- | --- | --- |
+| [v0.0.11](https://github.com/kagamir/rustdesk-ws/tree/v0.0.11) | 2026-12-28 | [c88a986](https://github.com/kagamir/rustdesk-ws/commit/c88a9861fa464a31a94f75b68c4e557b06bce733) 原生客户端的 [WSS 连接](libs/base/src/wss.rs)和[服务器设置](src/ui_interface.rs)支持用 IPv4 或 IPv6 地址指定 ID 服务器和中继服务器。默认端口为 443，仍校验证书中的 IP 地址。 |
+| [v0.0.11](https://github.com/kagamir/rustdesk-ws/tree/v0.0.11) | 2026-12-28 | [454fe73](https://github.com/kagamir/rustdesk-ws/commit/454fe73c03a8b7c703a97feac4604e9ae02702e3) 和 [99f9739](https://github.com/kagamir/rustdesk-ws/commit/99f97393496d7e2a4c01c72853f4938d967dccd7) 调整 [macOS ARM64 构建](.github/workflows/macos.yml)，在 macos-26-intel 上交叉编译，复用依赖缓存，仅构建发布所需的原生依赖和 Rust 目标。 |
 | [v0.0.10](https://github.com/kagamir/rustdesk-ws/tree/v0.0.10) | 2026-12-28 | [facacdd](https://github.com/kagamir/rustdesk-ws/commit/facacdd5387c16f968ba741ae04b79d0e9dd2369) 桌面端和 Android 端未接入网络时，可点击连接状态查看和复制[上次接入日志](src/rendezvous_mediator/registration_log.rs)。日志只保留在服务进程内存中，自动重试时仍可查看上一次失败原因。 |
 | [v0.0.10](https://github.com/kagamir/rustdesk-ws/tree/v0.0.10) | 2026-12-28 | [d7a1253](https://github.com/kagamir/rustdesk-ws/commit/d7a125378b96804cbf22733589c67207176589b1) 新增 [Nginx WSS 反向代理示例](wss/rustdesk-ws.conf)和[部署说明](wss/README.md)，两个架构的 Linux 服务端压缩包均包含示例配置。 |
 | [v0.0.10](https://github.com/kagamir/rustdesk-ws/tree/v0.0.10) | 2026-12-27 | [df78e30](https://github.com/kagamir/rustdesk-ws/commit/df78e306d228ba3c83c25a1478a3ac7918974b18) 原生客户端的[服务注册](src/rendezvous_mediator.rs)在启动失败和断线后按域名持续重连，缩短 WSS 注册无响应和原生 UDP 地址变更后的恢复时间。手动重启可中断连接和重试等待。 |
@@ -43,12 +45,12 @@
 
 请按所用安装包或镜像的 Git 标签选择源码。开发构建请使用构建时的完整提交号。`hbb_common` 是 Git 子模块，服务端源码由脚本另行检出，仅下载 GitHub 自动生成的源码压缩包会缺少这些内容。
 
-以下命令以 `v0.0.10` 为例。在空目录中运行，其他版本只需替换 `rev` 的值。
+以下命令以 `v0.0.11` 为例。在空目录中运行，其他版本只需替换 `rev` 的值。
 
 ```sh
 (
     set -eu
-    rev=v0.0.10
+    rev=v0.0.11
     git init rustdesk-ws
     cd rustdesk-ws
     git remote add origin https://github.com/kagamir/rustdesk-ws.git
