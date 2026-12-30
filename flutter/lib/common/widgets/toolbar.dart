@@ -16,6 +16,35 @@ import 'package:flutter_hbb/utils/multi_window_manager.dart';
 import 'package:get/get.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+class CameraMicButton extends StatelessWidget {
+  final FFI ffi;
+  const CameraMicButton(this.ffi, {super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+        animation: ffi.ffiModel,
+        builder: (context, _) {
+          final model = ffi.ffiModel;
+          if (model.pi.platformAdditions['camera_mic'] != true) {
+            return const SizedBox.shrink();
+          }
+          final active = model.permissions['camera_mic'] == true;
+          return IconButton(
+              tooltip: translate(active
+                  ? 'Stop listening to remote microphone'
+                  : 'Listen to remote microphone'),
+              color: isDesktop
+                  ? (active ? MyTheme.accent : Theme.of(context).colorScheme.onSurface)
+                  : Colors.white,
+              icon: Icon(active ? Icons.hearing : Icons.hearing_disabled),
+              onPressed: () => bind.sessionToggleOption(
+                  sessionId: ffi.sessionId,
+                  value: active ? 'camera-mic-off' : 'camera-mic-on'));
+        });
+  }
+}
+
 bool isEditOsPassword = false;
 const String kPeerOptionAllowWaylandKeyboard = 'allow-wayland-keyboard';
 const String kWaylandKeyboardIssueUrl =
@@ -1090,7 +1119,9 @@ Future<List<TToggleMenu>> toolbarDisplayToggle(
       },
       child: Text(translate('Show quality monitor'))));
   // mute
-  if (isDefaultConn && perms['audio'] != false) {
+  final cameraAudio = ffi.connType == ConnType.viewCamera &&
+      pi.platformAdditions['camera_mic'] == true;
+  if ((isDefaultConn || cameraAudio) && perms['audio'] != false) {
     final option = 'disable-audio';
     final value =
         bind.sessionGetToggleOptionSync(sessionId: sessionId, arg: option);

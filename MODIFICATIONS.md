@@ -1,8 +1,8 @@
 # rustdesk-ws 修改声明与记录
 
-> **修改声明**　[鏡（@kagamir）](https://github.com/kagamir) 于 2026-12-21 至 2026-12-28 修改了 RustDesk 客户端、RustDesk Server 及两者使用的 hbb_common。本修改版 [rustdesk-ws](https://github.com/kagamir/rustdesk-ws) 依据 [GNU Affero General Public License 第 3 版（AGPLv3）](LICENCE) 发布。上游版权和许可声明予以保留。
+> **修改声明**　[鏡（@kagamir）](https://github.com/kagamir) 于 2026-12-21 至 2026-12-30 修改了 RustDesk 客户端、RustDesk Server 及两者使用的 hbb_common。本修改版 [rustdesk-ws](https://github.com/kagamir/rustdesk-ws) 依据 [GNU Affero General Public License 第 3 版（AGPLv3）](LICENCE) 发布。上游版权和许可声明予以保留。
 >
-> **Notice of modification**　@kagamir modified RustDesk, RustDesk Server and their hbb_common dependencies between 2026-12-21 and 2026-12-28. This modified version, rustdesk-ws, is distributed under the [GNU AGPLv3](LICENCE).
+> **Notice of modification**　@kagamir modified RustDesk, RustDesk Server and their hbb_common dependencies between 2026-12-21 and 2026-12-30. This modified version, rustdesk-ws, is distributed under the [GNU AGPLv3](LICENCE).
 
 ## 上游源码
 
@@ -16,6 +16,10 @@
 ## 修改记录
 
 日期按 Git 提交时间（UTC+8）计算。标签链接指向该版本的源码，提交链接可查看具体差异。
+
+### 尚未发布
+
+2026-12-30 新增摄像头单向麦克风收听。被控端须单独授权，连接管理器显示共享状态并可停止。主控端不采集或回传麦克风音频。[使用说明](wss/README.md#摄像头单向收听)
 
 ### 已有标签
 

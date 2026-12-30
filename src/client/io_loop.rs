@@ -112,6 +112,7 @@ struct ParsedPeerInfo {
     is_installed: bool,
     idd_impl: String,
     support_view_camera: bool,
+    support_camera_mic: bool,
     support_terminal: bool,
 }
 
@@ -431,6 +432,9 @@ impl<T: InvokeUiSession> Remote<T> {
                     }
                 }
                 log::debug!("Exit io_loop of id={}", self.handler.get_id());
+                if self.peer_info.support_camera_mic && self.handler.is_view_camera() {
+                    self.handler.on_camera_mic_state(CameraMicState::default());
+                }
                 // Stop client audio server.
                 if let Some(s) = self.stop_voice_call_sender.take() {
                     s.send(()).ok();
@@ -858,6 +862,13 @@ impl<T: InvokeUiSession> Remote<T> {
                         self.initial_clipboard_pending = false;
                     }
                     Some(message::Union::Misc(misc)) => match misc.union {
+                        Some(misc::Union::CameraMicRequest(_))
+                            if !self.is_connected
+                                || !self.handler.is_view_camera()
+                                || !self.peer_info.support_camera_mic =>
+                        {
+                            return true;
+                        }
                         Some(misc::Union::Option(ref option)) => {
                             if option.custom_fps > 0 {
                                 self.last_auto_fps = None;
@@ -2301,6 +2312,9 @@ impl<T: InvokeUiSession> Remote<T> {
                     }
                 }
                 Some(message::Union::Misc(misc)) => match misc.union {
+                    Some(misc::Union::CameraMicState(state)) if self.handler.is_view_camera() => {
+                        self.handler.on_camera_mic_state(state);
+                    }
                     Some(misc::Union::AudioFormat(f)) => {
                         self.audio_sender.send(MediaData::AudioFormat(f)).ok();
                     }
@@ -2650,6 +2664,10 @@ impl<T: InvokeUiSession> Remote<T> {
                 .flatten()
                 .unwrap_or_default()
                 .to_string();
+            self.peer_info.support_camera_mic = platform_additions
+                .get("camera_mic")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
             self.peer_info.support_view_camera = platform_additions
                 .get("support_view_camera")
                 .map(|v| v.as_bool())
@@ -3276,6 +3294,36 @@ mod tests {
             arrives(&mut far).await,
             "a clipboard after the login was held back"
         );
+    }
+
+    #[tokio::test]
+    async fn camera_mic_only_sends_listen_requests_to_supported_camera_sessions() {
+        let (mut remote, mut peer, mut far) = remote_and_peer().await;
+        remote.is_connected = true;
+        let request = |enable| {
+            let mut misc = Misc::new();
+            misc.set_camera_mic_request(enable);
+            let mut msg = Message::new();
+            msg.set_misc(misc);
+            Data::Message(msg)
+        };
+        remote.handler.lc.write().unwrap().conn_type = ConnType::VIEW_CAMERA;
+        assert!(remote.handle_msg_from_ui(request(true), &mut peer).await);
+        assert!(!arrives(&mut far).await);
+        remote.set_peer_info(&PeerInfo {
+            platform_additions: r#"{"camera_mic":true}"#.to_owned(),
+            ..Default::default()
+        });
+        for enabled in [true, false] {
+            assert!(remote.handle_msg_from_ui(request(enabled), &mut peer).await);
+            let bytes = hbb_common::timeout(1000, far.next()).await.unwrap().unwrap().unwrap();
+            let msg = Message::parse_from_bytes(&bytes).unwrap();
+            assert!(matches!(msg.misc().union, Some(misc::Union::CameraMicRequest(v)) if v == enabled));
+            assert!(!arrives(&mut far).await);
+        }
+        remote.handler.lc.write().unwrap().conn_type = ConnType::DEFAULT_CONN;
+        assert!(remote.handle_msg_from_ui(request(true), &mut peer).await);
+        assert!(!arrives(&mut far).await);
     }
 
     #[tokio::test]

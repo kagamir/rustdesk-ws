@@ -1088,6 +1088,18 @@ impl InvokeUiSession for FlutterHandler {
         );
     }
 
+    fn on_camera_mic_state(&self, state: CameraMicState) {
+        self.push_event(
+            "camera_mic_state",
+            &[
+                ("active", state.active.to_string()),
+                ("denied", state.denied.to_string()),
+                ("failed", state.failed.to_string()),
+            ],
+            &[],
+        );
+    }
+
     fn on_voice_call_started(&self) {
         self.push_event::<&str>("on_voice_call_started", &[], &[]);
     }
@@ -1620,6 +1632,8 @@ pub mod connection_manager {
 
         #[cfg(target_os = "linux")]
         std::thread::spawn(crate::ipc::start_pa);
+        #[cfg(target_os = "linux")]
+        std::thread::spawn(crate::ipc::start_camera_pa);
 
         let cm = ConnectionManager {
             ui_handler: FlutterHandler {},

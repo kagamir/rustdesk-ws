@@ -467,6 +467,14 @@ impl Server {
         }
     }
 
+    fn subscribe_camera_mic(&mut self, conn: ConnInner, enabled: bool) {
+        let name = audio_service::CAMERA_MIC;
+        if enabled && !self.contains(name) {
+            self.add_service(Box::new(audio_service::new_camera_mic()));
+        }
+        self.subscribe(name, conn, enabled);
+    }
+
     pub fn add_camera_connection(&mut self, conn: ConnInner) {
         if camera::primary_camera_exists() {
             let primary_camera_name =
@@ -488,6 +496,10 @@ impl Server {
             video_service::get_service_name(VideoSource::Monitor, display_idx);
         for s in self.services.values() {
             let name = s.name();
+            // A desktop session must never inherit the camera microphone.
+            if name == audio_service::CAMERA_MIC {
+                continue;
+            }
             if Self::is_video_service_name(&name) && name != monitor_service_name {
                 continue;
             }
@@ -1041,6 +1053,39 @@ pub async fn stop_main_window_process() {
         if let Err(e) = crate::platform::try_kill_rustdesk_main_window_process() {
             log::error!("kill failed: {}", e);
         }
+    }
+}
+
+#[cfg(test)]
+mod camera_mic_tests {
+    use super::*;
+
+    #[test]
+    fn camera_mic_audio_is_private_and_stops_on_revoke_and_disconnect() {
+        let server = new_for_test();
+        let mut server = server.write().unwrap();
+        let mic = GenericService::new(audio_service::CAMERA_MIC.into(), false);
+        server.add_service(Box::new(mic.clone()));
+        let (tx, mut listener) = tokio::sync::mpsc::unbounded_channel();
+        let camera = ConnInner::new(1, Some(tx), None);
+        let (tx, mut desktop) = tokio::sync::mpsc::unbounded_channel();
+        server.add_monitor_connection(ConnInner::new(2, Some(tx), None), &vec![], 0);
+        let send_frame = || {
+            let mut msg = Message::new();
+            msg.set_audio_frame(AudioFrame::new());
+            mic.send(msg);
+        };
+        server.subscribe_camera_mic(camera.clone(), true);
+        send_frame();
+        assert!(listener.try_recv().is_ok());
+        assert!(desktop.try_recv().is_err());
+        server.subscribe_camera_mic(camera.clone(), false);
+        send_frame();
+        assert!(listener.try_recv().is_err());
+        server.subscribe_camera_mic(camera.clone(), true);
+        server.remove_connection(&camera);
+        send_frame();
+        assert!(listener.try_recv().is_err());
     }
 }
 

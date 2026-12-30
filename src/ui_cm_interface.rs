@@ -147,6 +147,7 @@ pub struct Client {
     pub block_input: bool,
     pub privacy_mode: bool,
     pub from_switch: bool,
+    pub camera_mic_active: bool,
     pub in_voice_call: bool,
     pub incoming_voice_call: bool,
     #[serde(skip)]
@@ -261,6 +262,7 @@ impl<T: InvokeUiCM> ConnectionManager<T> {
             from_switch,
             #[cfg(not(any(target_os = "ios")))]
             tx,
+            camera_mic_active: false,
             in_voice_call: false,
             incoming_voice_call: false,
         };
@@ -408,6 +410,17 @@ pub fn send_chat(id: i32, text: String) {
 #[inline]
 #[cfg(not(any(target_os = "ios")))]
 pub fn switch_permission(id: i32, name: String, enabled: bool) {
+    // Stopping an active share is always possible. This control cannot grant access.
+    if name == "camera-mic" {
+        if !enabled {
+            if let Some(client) = CLIENTS.read().unwrap().get(&id) {
+                if client.is_view_camera && client.camera_mic_active {
+                    allow_err!(client.tx.send(Data::CameraMicActive(false)));
+                }
+            }
+        }
+        return;
+    }
     #[cfg(target_os = "android")]
     let is_keyboard_permission = name == "keyboard";
     #[cfg(not(target_os = "android"))]
@@ -460,6 +473,13 @@ pub fn get_clients_state() -> String {
     let clients = CLIENTS.read().unwrap();
     let res = Vec::from_iter(clients.values().cloned());
     serde_json::to_string(&res).unwrap_or("".into())
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn has_camera_mic_listener() -> bool {
+    CLIENTS.read().unwrap().values().any(|c| {
+        c.authorized && c.is_view_camera && !c.disconnected && c.camera_mic_active
+    })
 }
 
 #[inline]
@@ -674,6 +694,12 @@ impl<T: InvokeUiCM> IpcTaskRunner<T> {
                                 }
                                 Data::DataPortableService(ipc::DataPortableService::CmShowElevation(show)) => {
                                     self.cm.show_elevation(show);
+                                }
+                                Data::CameraMicActive(active) => {
+                                    if let Some(client) = CLIENTS.write().unwrap().get_mut(&self.conn_id) {
+                                        client.camera_mic_active = active;
+                                        self.cm.ui_handler.update_voice_call_state(client);
+                                    }
                                 }
                                 Data::StartVoiceCall => {
                                     self.cm.voice_call_started(self.conn_id);

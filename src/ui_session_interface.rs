@@ -391,6 +391,17 @@ impl<T: InvokeUiSession> Session<T> {
     }
 
     pub fn toggle_option(&self, name: String) {
+        // This is a session command. Never persist it as a peer preference.
+        if matches!(name.as_str(), "camera-mic-on" | "camera-mic-off") {
+            if self.is_view_camera() {
+                let mut misc = Misc::new();
+                misc.set_camera_mic_request(name == "camera-mic-on");
+                let mut msg = Message::new();
+                msg.set_misc(misc);
+                self.send(Data::Message(msg));
+            }
+            return;
+        }
         let msg = self.lc.write().unwrap().toggle_option(name.clone());
         #[cfg(all(target_os = "windows", not(feature = "flutter")))]
         if name == keys::OPTION_ENABLE_FILE_COPY_PASTE {
@@ -1750,6 +1761,7 @@ pub trait InvokeUiSession: Send + Sync + Clone + 'static + Sized + Default {
     fn cancel_msgbox(&self, tag: &str);
     fn switch_back(&self, id: &str);
     fn portable_service_running(&self, running: bool);
+    fn on_camera_mic_state(&self, _state: CameraMicState) {}
     fn on_voice_call_started(&self);
     fn on_voice_call_closed(&self, reason: &str);
     fn on_voice_call_waiting(&self);

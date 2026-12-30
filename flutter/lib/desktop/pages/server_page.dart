@@ -888,6 +888,14 @@ class _CmControlPanel extends StatelessWidget {
     return Column(
       mainAxisAlignment: MainAxisAlignment.end,
       children: [
+        if (client.cameraMicActive)
+          buildButton(context,
+              color: Colors.red,
+              onClick: () => bind.cmSwitchPermission(
+                  connId: client.id, name: 'camera-mic', enabled: false),
+              icon: const Icon(Icons.mic_off, color: Colors.white, size: 14),
+              text: 'Microphone shared · Stop',
+              textColor: Colors.white),
         Offstage(
           offstage: !client.inVoiceCall,
           child: Row(

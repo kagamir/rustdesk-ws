@@ -40,6 +40,7 @@ pub const OPTION_ACCESS_MODE: &str = "access-mode";
 pub const OPTION_ENABLE_KEYBOARD: &str = "enable-keyboard";
 pub const OPTION_ENABLE_CLIPBOARD: &str = "enable-clipboard";
 pub const OPTION_ENABLE_FILE_TRANSFER: &str = "enable-file-transfer";
+pub const OPTION_ALLOW_CAMERA_MIC: &str = "allow-camera-microphone";
 pub const OPTION_ENABLE_CAMERA: &str = "enable-camera";
 pub const OPTION_ENABLE_TERMINAL: &str = "enable-terminal";
 pub const OPTION_TERMINAL_PERSISTENT: &str = "terminal-persistent";
@@ -302,6 +303,7 @@ pub const KEYS_SETTINGS: &[&str] = &[
     OPTION_ENABLE_CLIPBOARD,
     OPTION_ENABLE_FILE_TRANSFER,
     OPTION_ENABLE_CAMERA,
+    OPTION_ALLOW_CAMERA_MIC,
     OPTION_ENABLE_TERMINAL,
     OPTION_ENABLE_REMOTE_PRINTER,
     OPTION_ENABLE_AUDIO,

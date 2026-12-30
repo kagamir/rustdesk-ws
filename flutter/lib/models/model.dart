@@ -359,6 +359,14 @@ class FfiModel with ChangeNotifier {
         await parent.target?.cursorModel.updateCursorPosition(evt, peerId);
       } else if (name == 'clipboard') {
         Clipboard.setData(ClipboardData(text: evt['content']));
+      } else if (name == 'camera_mic_state') {
+        _permissions['camera_mic'] = evt['active'] == 'true';
+        notifyListeners();
+        if (evt['denied'] == 'true') {
+          showToast(translate('Remote microphone access is not allowed'));
+        } else if (evt['failed'] == 'true') {
+          showToast(translate('Remote microphone unavailable'));
+        }
       } else if (name == 'permission') {
         updatePermission(evt, peerId);
       } else if (name == 'chat_client_mode') {

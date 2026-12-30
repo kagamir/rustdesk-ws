@@ -460,6 +460,8 @@ pub struct Connection<'a> {
     from_switch: bool,
     voice_call_request_timestamp: Option<NonZeroI64>,
     voice_calling: bool,
+    camera_mic_active: bool,
+    camera_mic_revoked: bool,
     options_in_login: Option<OptionMessage>,
     #[cfg(not(any(target_os = "ios")))]
     pressed_modifiers: HashSet<rdev::Key>,
@@ -698,6 +700,8 @@ impl Connection<'_> {
             audio_sender: None,
             voice_call_request_timestamp: None,
             voice_calling: false,
+            camera_mic_active: false,
+            camera_mic_revoked: false,
             options_in_login: None,
             #[cfg(not(any(target_os = "ios")))]
             pressed_modifiers: Default::default(),
@@ -906,6 +910,7 @@ impl Connection<'_> {
                                 }
                             } else if &name == "audio" {
                                 conn.audio = enabled;
+                                conn.check_camera_mic_access();
                                 conn.send_permission(Permission::Audio, enabled).await;
                                 if conn.authorized {
                                     if let Some(s) = conn.server.upgrade() {
@@ -1066,6 +1071,10 @@ impl Connection<'_> {
                             msg.set_misc(misc);
                             conn.send(msg).await;
                         }
+                        ipc::Data::CameraMicActive(false) if conn.is_authed_view_camera_conn() => {
+                            conn.camera_mic_revoked = true;
+                            conn.request_camera_mic(false);
+                        }
                         ipc::Data::VoiceCallResponse(accepted) => {
                             conn.handle_voice_call(accepted).await;
                         }
@@ -1182,6 +1191,10 @@ impl Connection<'_> {
                     #[allow(unused_mut)]
                     let mut msg = value;
 
+                    if conn.view_camera && !conn.voice_calling && !conn.camera_mic_active
+                        && matches!(&msg.union, Some(message::Union::AudioFrame(_))) {
+                        continue;
+                    }
                     if latency > 1000 {
                         match &msg.union {
                             Some(message::Union::AudioFrame(_)) => {
@@ -1194,6 +1207,15 @@ impl Connection<'_> {
                     match &msg.union {
                         Some(message::Union::Misc(m)) => {
                             match &m.union {
+                                Some(misc::Union::CameraMicState(state)) if state.failed => {
+                                    if !conn.camera_mic_active {
+                                        continue;
+                                    }
+                                    conn.subscribe_camera_mic(false);
+                                }
+                                Some(misc::Union::CameraMicState(state)) if state.active && !conn.camera_mic_active => {
+                                    continue;
+                                }
                                 Some(misc::Union::StopService(_)) => {
                                     conn.send_close_reason_no_retry("").await;
                                     conn.on_close("stop service", false).await;
@@ -1279,6 +1301,7 @@ impl Connection<'_> {
                     }
                 }
                 _ = second_timer.tick() => {
+                    conn.check_camera_mic_access();
                     if conn.route.blocked() {
                         conn.port_forward_socket = None;
                         conn.on_close("Relay required", true).await;
@@ -2176,6 +2199,11 @@ impl Connection<'_> {
         #[cfg(target_os = "macos")]
         if camera::is_camera_supported() {
             platform_additions.insert("support_view_camera".into(), json!(true));
+        }
+
+        #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+        if self.is_authed_view_camera_conn() && cfg!(feature = "flutter") {
+            platform_additions.insert("camera_mic".into(), json!(true));
         }
 
         #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
@@ -4136,6 +4164,11 @@ impl Connection<'_> {
                             self.toggle_privacy_mode(t).await;
                         }
                     }
+                    Some(misc::Union::CameraMicRequest(enable)) => {
+                        if self.is_authed_view_camera_conn() {
+                            self.request_camera_mic(enable);
+                        }
+                    }
                     Some(misc::Union::ChatMessage(c)) => {
                         self.send_to_cm(ipc::Data::ChatMessage { text: c.text });
                         self.chat_unanswered = true;
@@ -4317,6 +4350,9 @@ impl Connection<'_> {
                 }
                 Some(message::Union::VoiceCallRequest(request)) => {
                     if request.is_connect {
+                        if self.camera_mic_active {
+                            self.request_camera_mic(false);
+                        }
                         self.voice_call_request_timestamp = Some(
                             NonZeroI64::new(request.req_timestamp)
                                 .unwrap_or(NonZeroI64::new(get_time()).unwrap()),
@@ -5136,6 +5172,56 @@ impl Connection<'_> {
         }
     }
 
+    fn camera_mic_allowed(&self) -> bool {
+        cfg!(all(
+            feature = "flutter",
+            any(windows, target_os = "linux", target_os = "macos")
+        ))
+            && self.is_authed_view_camera_conn()
+            && self.audio_enabled()
+            && !self.camera_mic_revoked
+            && !self.voice_calling
+            && self.voice_call_request_timestamp.is_none()
+            && !self.tx_to_cm.is_closed()
+            && Config::get_option(keys::OPTION_ALLOW_CAMERA_MIC) == "Y"
+            && Self::permission(keys::OPTION_ENABLE_CAMERA, &self.control_permissions)
+            && Self::permission(keys::OPTION_ENABLE_AUDIO, &self.control_permissions)
+    }
+
+    fn check_camera_mic_access(&mut self) {
+        if self.camera_mic_active && !self.camera_mic_allowed() {
+            self.request_camera_mic(false);
+        }
+    }
+
+    fn subscribe_camera_mic(&mut self, active: bool) {
+        if self.camera_mic_active != active {
+            if let Some(server) = self.server.upgrade() {
+                server
+                    .write()
+                    .unwrap()
+                    .subscribe_camera_mic(self.inner.clone(), active);
+                self.camera_mic_active = active;
+                self.send_to_cm(ipc::Data::CameraMicActive(active));
+            }
+        }
+    }
+
+    fn request_camera_mic(&mut self, enable: bool) {
+        let denied = enable && !self.camera_mic_allowed();
+        self.subscribe_camera_mic(enable && !denied);
+        let mut misc = Misc::new();
+        misc.set_camera_mic_state(CameraMicState {
+            active: self.camera_mic_active,
+            denied,
+            failed: enable && !denied && !self.camera_mic_active,
+            ..Default::default()
+        });
+        let mut msg = Message::new();
+        msg.set_misc(misc);
+        self.inner.send(Arc::new(msg));
+    }
+
     pub async fn handle_voice_call(&mut self, accepted: bool) {
         if let Some(ts) = self.voice_call_request_timestamp.take() {
             let msg = new_voice_call_response(ts.get(), accepted);
@@ -5170,6 +5256,7 @@ impl Connection<'_> {
         self.send_to_cm(Data::CloseVoiceCall("".to_owned()));
         self.voice_calling = false;
         if self.is_authed_view_camera_conn() {
+            self.voice_call_request_timestamp = None;
             if let Some(s) = self.server.upgrade() {
                 s.write()
                     .unwrap()
@@ -5251,6 +5338,7 @@ impl Connection<'_> {
         if let Ok(q) = o.disable_audio.enum_value() {
             if q != BoolOption::NotSet {
                 self.disable_audio = q == BoolOption::Yes;
+                self.check_camera_mic_access();
                 if let Some(s) = self.server.upgrade() {
                     if self.is_authed_view_camera_conn() {
                         if self.voice_calling || !self.audio_enabled() {
@@ -5633,6 +5721,7 @@ impl Connection<'_> {
             return;
         }
         self.closed = true;
+        self.subscribe_camera_mic(false);
         #[cfg(windows)]
         self.privacy_preparation.take();
         // If voice A,B -> C, and A,B has voice call
@@ -6427,6 +6516,7 @@ impl Connection<'_> {
             | Some(misc::Union::VideoReceived(_))
             | Some(misc::Union::ChatMessage(_))
             | Some(misc::Union::AudioFormat(_))
+            | Some(misc::Union::CameraMicRequest(_))
             | Some(misc::Union::ClientRecordStatus(_))
             // Though these messages are not expected in normal view-camera sessions,
             // keep them allowed to avoid breaking existing clients that may send them.
@@ -6546,6 +6636,8 @@ impl Connection<'_> {
             Some(misc::Union::SwitchDisplay(_)) => "misc.switch_display",
             Some(misc::Union::Option(_)) => "misc.option",
             Some(misc::Union::AudioFormat(_)) => "misc.audio_format",
+            Some(misc::Union::CameraMicRequest(_)) => "misc.camera_mic_request",
+            Some(misc::Union::CameraMicState(_)) => "misc.camera_mic_state",
             Some(misc::Union::CaptureDisplays(_)) => "misc.capture_displays",
             Some(misc::Union::ClientRecordStatus(_)) => "misc.client_record_status",
             Some(misc::Union::TogglePrivacyMode(_)) => "misc.toggle_privacy_mode",
@@ -7097,6 +7189,7 @@ impl Default for PortableState {
 
 impl Drop for Connection<'_> {
     fn drop(&mut self) {
+        self.subscribe_camera_mic(false);
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         self.release_pressed_modifiers();
 
@@ -8192,6 +8285,12 @@ mod test {
                         None,
                     ),
                     (msg(|m| m.set_audio_frame(AudioFrame::new())), None),
+                    (misc_msg(|m| m.set_camera_mic_request(true)), None),
+                    (misc_msg(|m| m.set_camera_mic_request(false)), None),
+                    (
+                        misc_msg(|m| m.set_camera_mic_state(CameraMicState::new())),
+                        Some("misc.camera_mic_state"),
+                    ),
                     (
                         option_msg(|o| o.image_quality = ImageQuality::Balanced.into()),
                         None,

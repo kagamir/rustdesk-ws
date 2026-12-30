@@ -829,6 +829,12 @@ message MessageQuery {
   int32 switch_display = 1;
 }
 
+message CameraMicState {
+  bool active = 1;
+  bool denied = 2;
+  bool failed = 3;
+}
+
 message Misc {
   oneof union {
     ChatMessage chat_message = 4;
@@ -872,6 +878,8 @@ message Misc {
     // is rebuilt, and held again, the next time it is shown, before any connection names it
     // by id again, so the shape just selected is always there to give.
     uint64 request_cursor_data = 39;
+    bool camera_mic_request = 40;
+    CameraMicState camera_mic_state = 41;
   }
 }
 

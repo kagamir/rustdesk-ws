@@ -431,6 +431,7 @@ pub enum Data {
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     SwitchSidesBack,
     UrlLink(String),
+    CameraMicActive(bool),
     VoiceCallIncoming,
     StartVoiceCall,
     VoiceCallResponse(bool),
@@ -1670,9 +1671,20 @@ pub async fn connect_for_uid(
 #[cfg(target_os = "linux")]
 #[tokio::main(flavor = "current_thread")]
 pub async fn start_pa() {
+    run_pa(false).await;
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::main(flavor = "current_thread")]
+pub async fn start_camera_pa() {
+    run_pa(true).await;
+}
+
+#[cfg(target_os = "linux")]
+async fn run_pa(camera_mic: bool) {
     use crate::audio_service::AUDIO_DATA_SIZE_U8;
 
-    match new_listener("_pa").await {
+    match new_listener(if camera_mic { "_pa_camera" } else { "_pa" }).await {
         Ok(mut incoming) => {
             loop {
                 if let Some(result) = incoming.next().await {
@@ -1680,16 +1692,30 @@ pub async fn start_pa() {
                         Ok(stream) => {
                             let mut stream = Connection::new(stream);
                             let mut device: String = "".to_owned();
-                            if let Some(Ok(Some(Data::Config((_, Some(x)))))) =
-                                stream.next_timeout2(1000).await
-                            {
-                                device = x;
-                            }
-                            if !device.is_empty() {
-                                device = crate::platform::linux::get_pa_source_name(&device);
-                            }
-                            if device.is_empty() {
-                                device = crate::platform::linux::get_pa_monitor();
+                            if camera_mic {
+                                if !crate::ui_cm_interface::has_camera_mic_listener() {
+                                    continue;
+                                }
+                                // Resolve the input in the logged-in user's PulseAudio session.
+                                let Some((name, _)) = crate::platform::linux::get_default_pa_source() else {
+                                    continue;
+                                };
+                                if name.ends_with(".monitor") {
+                                    continue;
+                                }
+                                device = name;
+                            } else {
+                                if let Some(Ok(Some(Data::Config((_, Some(x)))))) =
+                                    stream.next_timeout2(1000).await
+                                {
+                                    device = x;
+                                }
+                                if !device.is_empty() {
+                                    device = crate::platform::linux::get_pa_source_name(&device);
+                                }
+                                if device.is_empty() {
+                                    device = crate::platform::linux::get_pa_monitor();
+                                }
                             }
                             if device.is_empty() {
                                 continue;
@@ -1702,6 +1728,15 @@ pub async fn start_pa() {
                             log::info!("pa monitor: {:?}", device);
                             // systemctl --user status pulseaudio.service
                             let mut buf: Vec<u8> = vec![0; AUDIO_DATA_SIZE_U8];
+                            // Request one 10 ms capture block. PulseAudio's default fragment can
+                            // otherwise delay the first microphone packet by several seconds.
+                            let mic_buffer = camera_mic.then_some(pulse::def::BufferAttr {
+                                maxlength: u32::MAX,
+                                tlength: u32::MAX,
+                                prebuf: u32::MAX,
+                                minreq: u32::MAX,
+                                fragsize: AUDIO_DATA_SIZE_U8 as u32,
+                            });
                             match psimple::Simple::new(
                                 None,                             // Use the default server
                                 &crate::get_app_name(),           // Our application’s name
@@ -1710,9 +1745,12 @@ pub async fn start_pa() {
                                 "record",                         // Description of our stream
                                 &spec,                            // Our sample format
                                 None,                             // Use default channel map
-                                None, // Use default buffering attributes
+                                mic_buffer.as_ref(),
                             ) {
                                 Ok(s) => loop {
+                                    if camera_mic && !crate::ui_cm_interface::has_camera_mic_listener() {
+                                        break;
+                                    }
                                     // A dead pulse handle fails every read at once, so ignoring the
                                     // error left nothing pacing this loop and it burned a core.
                                     if let Err(err) = s.read(&mut buf) {

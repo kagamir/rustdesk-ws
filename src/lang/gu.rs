@@ -842,5 +842,11 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Get source code", "સ્રોત કોડ મેળવો"),
         ("Last connection log", ""),
         ("No connection log available", ""),
+        ("Allow microphone listening during camera access without a call", ""),
+        ("Listen to remote microphone", ""),
+        ("Stop listening to remote microphone", ""),
+        ("Remote microphone access is not allowed", ""),
+        ("Remote microphone unavailable", ""),
+        ("Microphone shared · Stop", ""),
     ].iter().cloned().collect();
 }

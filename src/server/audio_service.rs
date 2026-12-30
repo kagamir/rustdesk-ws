@@ -21,6 +21,7 @@ use magnum_opus::{Channels::*, Encoder};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 pub const NAME: &'static str = "audio";
+pub const CAMERA_MIC: &str = "mic-input";
 pub const AUDIO_DATA_SIZE_U8: usize = 960 * 4; // 10ms in 48000 stereo
 static RESTARTING: AtomicBool = AtomicBool::new(false);
 
@@ -40,6 +41,38 @@ pub fn new() -> GenericService {
     let svc = EmptyExtraFieldService::new(NAME.to_owned(), true);
     GenericService::run(&svc.clone(), pa_impl::run);
     svc.sp
+}
+
+// A separate subscriber list and device keep system audio and calls isolated.
+pub(super) fn new_camera_mic() -> GenericService {
+    let svc = EmptyExtraFieldService::new(CAMERA_MIC.to_owned(), true);
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    GenericService::repeat::<cpal_impl::State, _, _>(&svc, 33, |sp, state| {
+        let result = cpal_impl::run_camera_mic(sp.clone(), state);
+        report_camera_mic_failure(&sp, result)
+    });
+    #[cfg(target_os = "linux")]
+    GenericService::run(&svc, |sp| {
+        let result = pa_impl::run(sp.clone());
+        report_camera_mic_failure(&sp, result)
+    });
+    svc.sp
+}
+
+fn report_camera_mic_failure(sp: &GenericService, result: ResultType<()>) -> ResultType<()> {
+    if result.is_err() {
+        let mut misc = Misc::new();
+        misc.set_camera_mic_state(CameraMicState {
+            failed: true,
+            ..Default::default()
+        });
+        let mut msg = Message::new();
+        msg.set_misc(misc);
+        // An open failure can precede the first format snapshot.
+        sp.snapshot(|_| Ok(()))?;
+        sp.send(msg);
+    }
+    result
 }
 
 #[inline]
@@ -96,39 +129,48 @@ mod pa_impl {
     #[tokio::main(flavor = "current_thread")]
     pub async fn run(sp: EmptyExtraFieldService) -> ResultType<()> {
         hbb_common::sleep(0.1).await; // one moment to wait for _pa ipc
-        RESTARTING.store(false, Ordering::SeqCst);
+        let camera_mic = sp.name() == CAMERA_MIC;
+        if !camera_mic {
+            RESTARTING.store(false, Ordering::SeqCst);
+        }
         // The `_pa` ipc is served by the cm, which is not started at a login
         // screen, so connecting there fails and logs an error every second.
         // Wait here instead; audio starts once a user logs in. Poll slowly,
         // `is_prelogin` spawns a process on every call.
         #[cfg(target_os = "linux")]
         while crate::platform::is_prelogin() {
+            if camera_mic {
+                bail!("Camera microphone requires a logged-in desktop session");
+            }
             if !sp.ok() {
                 return Ok(());
             }
             hbb_common::sleep(3.).await;
         }
         #[cfg(target_os = "linux")]
-        let mut stream = crate::ipc::connect(1000, "_pa").await?;
+        let mut stream =
+            crate::ipc::connect(1000, if camera_mic { "_pa_camera" } else { "_pa" }).await?;
         let mut encoder = AudioEncoder::new(Encoder::new(
             crate::platform::PA_SAMPLE_RATE,
             Stereo,
             LowDelay,
         )?);
         #[cfg(target_os = "linux")]
-        allow_err!(
-            stream
-                .send(&crate::ipc::Data::Config((
-                    "audio-input".to_owned(),
-                    Some(super::get_audio_input())
-                )))
-                .await
-        );
+        if !camera_mic {
+            allow_err!(
+                stream
+                    .send(&crate::ipc::Data::Config((
+                        "audio-input".to_owned(),
+                        Some(super::get_audio_input())
+                    )))
+                    .await
+            );
+        }
         #[cfg(target_os = "linux")]
         let zero_audio_frame: Vec<f32> = vec![0.; AUDIO_DATA_SIZE_U8 / 4];
         #[cfg(target_os = "android")]
         let mut android_data = vec![];
-        while sp.ok() && !RESTARTING.load(Ordering::SeqCst) {
+        while sp.ok() && (camera_mic || !RESTARTING.load(Ordering::SeqCst)) {
             sp.snapshot(|sps| {
                 sps.send(create_format_msg(crate::platform::PA_SAMPLE_RATE, 2));
                 Ok(())
@@ -139,7 +181,12 @@ mod pa_impl {
                 // The `_pa` peer closing surfaces as `Err` here. Dropping it left the loop polling
                 // a dead socket -- one 0-byte read per poll, ready at once and never `Pending` --
                 // which burned a full core for the rest of the process lifetime.
-                let data = stream.next_raw().await?;
+                let data = if camera_mic {
+                    // Stop waiting on a stalled device when the last viewer leaves.
+                    timeout(6000, stream.next_raw()).await??
+                } else {
+                    stream.next_raw().await?
+                };
                 if data.len() == 0 {
                     send_f32(&zero_audio_frame, &mut encoder, &sp);
                     continue;
@@ -273,6 +320,14 @@ mod cpal_impl {
             Ok(())
         })?;
         Ok(())
+    }
+
+    pub fn run_camera_mic(sp: EmptyExtraFieldService, state: &mut State) -> ResultType<()> {
+        if state.stream.as_ref().is_some_and(|s| s.errors.needs_restart()) {
+            state.reset();
+            bail!("Camera microphone input disconnected");
+        }
+        run_serv_snapshot(sp, state)
     }
 
     pub fn run(sp: EmptyExtraFieldService, state: &mut State) -> ResultType<()> {
@@ -473,7 +528,11 @@ mod cpal_impl {
 
     fn play(sp: &GenericService) -> ResultType<ActiveCaptureStream> {
         use cpal::SampleFormat::*;
-        let (device, config) = get_device()?;
+        let (device, config) = if sp.name() == CAMERA_MIC {
+            get_audio_input("")?
+        } else {
+            get_device()?
+        };
         let sp = sp.clone();
         // Sample rate must be one of 8000, 12000, 16000, 24000, or 48000.
         let sample_rate_0 = config.sample_rate().0;

@@ -842,5 +842,11 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Get source code", "ソースコードを取得"),
         ("Last connection log", "前回の接続ログ"),
         ("No connection log available", "接続ログはありません"),
+        ("Allow microphone listening during camera access without a call", ""),
+        ("Listen to remote microphone", ""),
+        ("Stop listening to remote microphone", ""),
+        ("Remote microphone access is not allowed", ""),
+        ("Remote microphone unavailable", ""),
+        ("Microphone shared · Stop", ""),
     ].iter().cloned().collect();
 }

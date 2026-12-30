@@ -311,6 +311,7 @@ class _ViewCameraPageState extends State<ViewCameraPage>
                         clientClose(sessionId, gFFI);
                       },
                     ),
+                    if (!isWeb) CameraMicButton(gFFI),
                     if (bind.mainGetBuildinOption(
                             key: kOptionHideToolbarDisplaySettings) !=
                         'Y')
